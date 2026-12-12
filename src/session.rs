@@ -51,6 +51,26 @@ mod transport {
         ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
     };
 
+    // An inherited pipe handle keeps the caller waiting for EOF after uth exits.
+    pub fn detach_stdio() -> io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::{
+            HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+        };
+        for handle in [
+            io::stdin().as_raw_handle(),
+            io::stdout().as_raw_handle(),
+            io::stderr().as_raw_handle(),
+        ] {
+            if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+                // SAFETY: the process owns these live standard handles. Only inheritance changes.
+                if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+        }
+        Ok(())
+    }
     pub struct Stream;
     impl Stream {
         pub async fn connect(file: &Path) -> io::Result<NamedPipeClient> {
@@ -133,6 +153,8 @@ pub async fn call(
     let mut conn = match Stream::connect(&file).await {
         Ok(conn) => conn,
         Err(e) if matches!(e.kind(), ErrorKind::ConnectionRefused | ErrorKind::NotFound) => {
+            #[cfg(windows)]
+            transport::detach_stdio()?;
             let mut worker = tokio::process::Command::new(std::env::current_exe()?)
                 .arg("--home")
                 .arg(root)

@@ -633,29 +633,30 @@ fn shared_session_is_local_to_the_working_directory() {
     let nested = c.0.join("nested");
     fs::create_dir(&nested).unwrap();
     let request = ["call", "fixture.echo", r#"{"text":"test-process"}"#];
-    let first = c.call(&request);
-    assert_eq!(first, c.call(&request));
-    let other = c.cmd().current_dir(&nested).args(request).output().unwrap();
-    assert!(
-        other.status.success(),
-        "{}",
-        String::from_utf8_lossy(&other.stderr)
-    );
-    assert_ne!(
-        first,
-        serde_json::from_slice::<Value>(&other.stdout).unwrap()
-    );
+    let check = |dir: &std::path::Path, args: &[&str], step: &'static str| {
+        let mut cmd = c.cmd();
+        cmd.current_dir(dir).args(args);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(cmd.output());
+        });
+        let result = rx
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect(step)
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{step}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    let first = check(&c.0, &request, "first call");
+    assert_eq!(first, check(&c.0, &request, "reuse"));
+    assert_ne!(first, check(&nested, &request, "different folder"));
     let stop = ["mcp", "stop", "fixture"];
-    assert_eq!(c.call(&stop)["stopped"], "fixture");
-    assert!(
-        c.cmd()
-            .current_dir(nested)
-            .args(stop)
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
+    assert_eq!(check(&c.0, &stop, "stop")["stopped"], "fixture");
+    assert_eq!(check(&nested, &stop, "stop nested")["stopped"], "fixture");
 }
 
 #[test]
