@@ -1,0 +1,695 @@
+use serde_json::Value;
+use std::{
+    fs,
+    io::Write,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
+struct Case(PathBuf);
+impl Case {
+    fn new(name: &str) -> Self {
+        let d = std::env::temp_dir().join(format!("uth-{}-{}", std::process::id(), name));
+        fs::create_dir(&d).unwrap();
+        Self(d)
+    }
+    fn cmd(&self) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_uth"));
+        c.current_dir(&self.0)
+            .env("UTH_HOME", self.0.join(".uth"))
+            .arg("--json");
+        c
+    }
+    fn call(&self, args: &[&str]) -> Value {
+        let o = self.cmd().args(args).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        serde_json::from_slice(&o.stdout).unwrap()
+    }
+    fn skill(&self, dir: &str, desc: &str) {
+        let folder = self.0.join(dir);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("SKILL.md"),
+            format!("---\nname: web-perf\ndescription: {desc}\n---\nsecretword"),
+        )
+        .unwrap();
+    }
+}
+impl Drop for Case {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap()
+    }
+}
+#[test]
+fn retrieval() {
+    let c = Case::new("search");
+    c.skill("skills/a", "Measure performance");
+    c.skill("skills/b", "duplicate");
+    c.skill("skills/.trash/c", "ignored");
+    assert_eq!(c.call(&["index", "skills"])["skills"], 1);
+    assert_eq!(c.call(&["search", "performance"])[0]["id"], "web-perf");
+    assert_eq!(c.call(&["search", "secretword"]), serde_json::json!([]));
+    assert_eq!(c.call(&["grep", "secretword"])[0]["line"], 5);
+    assert_eq!(
+        c.call(&["show", "web-perf"])
+            .as_str()
+            .unwrap()
+            .lines()
+            .last(),
+        Some("secretword")
+    );
+    assert_eq!(c.call(&["search", "() \" *"]), serde_json::json!([]));
+    assert!(
+        !c.cmd()
+            .args(["index", "missing"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(c.call(&["list"]).as_array().unwrap().len(), 1);
+}
+#[cfg(unix)]
+#[test]
+fn command() {
+    let c = Case::new("command");
+    c.call(&["add", "echo", "/bin/echo", "literal echo"]);
+    c.skill("examples", "Performance");
+    c.call(&["index", "examples"]);
+    assert_eq!(c.call(&["run", "echo", "--", "$HOME"]), "$HOME\n");
+    c.call(&["remove", "echo"]);
+    assert_eq!(c.call(&["list"]).as_array().unwrap().len(), 1);
+}
+#[test]
+fn code_mode() {
+    let c = Case::new("code");
+    c.skill("skills", "Performance");
+    c.call(&["index", "skills"]);
+    let mut proc = c
+        .cmd()
+        .arg("exec")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    proc.stdin
+        .take()
+        .unwrap()
+        .write_all(b"return (await catalog.search('performance')).map(x=>x.id)")
+        .unwrap();
+    let o = proc.wait_with_output().unwrap();
+    assert!(o.status.success());
+    assert_eq!(o.stdout, b"[\"web-perf\"]\n");
+}
+
+#[test]
+fn alternatives_and_grep() {
+    let c = Case::new("alternatives");
+    c.skill("skills/perf", "site speed");
+    fs::create_dir_all(c.0.join("skills/docs")).unwrap();
+    fs::write(
+        c.0.join("skills/docs/SKILL.md"),
+        "---\nname: pdf\ndescription: document viewer\n---\nRead pages",
+    )
+    .unwrap();
+    c.call(&["index", "skills"]);
+    let a = c.call(&["search", "speed|document|speed"]);
+    assert_eq!(a.as_array().unwrap().len(), 2);
+    assert_eq!(a[0]["id"], "web-perf");
+    assert_eq!(a[1]["id"], "pdf");
+    assert_eq!(
+        c.call(&["search", "speed|pdf", "--limit", "1"])[0]["id"],
+        "pdf"
+    );
+    let b = c.call(&["grep", "read pages|secretword"]);
+    assert_eq!(b.as_array().unwrap().len(), 2);
+    assert_eq!(b[0]["phrase"], "read pages");
+    assert!(
+        !c.cmd()
+            .args(["grep", " | "])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+fn note(c: &Case, scope: &[&str], body: &str) -> bool {
+    let mut p = c
+        .cmd()
+        .arg("memory")
+        .args(scope)
+        .args(["add", "style"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let _ = p.stdin.take().unwrap().write_all(body.as_bytes());
+    p.wait().unwrap().success()
+}
+#[test]
+fn explicit_personal_scopes() {
+    let c = Case::new("notes");
+    fs::create_dir_all(c.0.join("a/child")).unwrap();
+    fs::create_dir(c.0.join("b")).unwrap();
+    assert!(!note(&c, &[], "implicit"));
+    assert!(note(&c, &["--global"], "general"));
+    assert!(note(&c, &["--folder", "a"], "private"));
+    assert!(!note(&c, &["--folder", "a"], "overwritten"));
+    assert_eq!(
+        c.call(&["memory", "--folder", "a/child", "read", "style"])["text"],
+        "private"
+    );
+    assert_eq!(
+        c.call(&["memory", "--folder", "b", "read", "style"])["text"],
+        "general"
+    );
+    assert!(
+        !c.cmd()
+            .args(["memory", "--folder", "a/child", "forget", "style"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(
+        !c.cmd()
+            .args(["memory", "--global", "read", "../style"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    c.call(&["memory", "--folder", "a", "forget", "style"]);
+    assert_eq!(
+        c.call(&["memory", "--folder", "a", "read", "style"])["text"],
+        "general"
+    );
+    assert_eq!(c.call(&["search", "general"]), serde_json::json!([]));
+    assert_eq!(fs::read_dir(c.0.join("b")).unwrap().count(), 0);
+}
+#[test]
+fn terminal() {
+    let c = Case::new("ui");
+    c.skill("skills/a", "site speed");
+    c.call(&["index", "skills"]);
+    let mut p = c
+        .cmd()
+        .arg("ui")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    p.stdin
+        .take()
+        .unwrap()
+        .write_all(b"/commands\n/skills\nspeed|perf\n/info web-perf\n/quit\n")
+        .unwrap();
+    let o = p.wait_with_output().unwrap();
+    assert!(o.status.success());
+    let s = String::from_utf8(o.stdout).unwrap();
+    assert!(s.contains("web-perf") && s.contains("No results") && s.contains("Search"));
+}
+
+impl Case {
+    fn register(&self) {
+        let node = Command::new("node")
+            .args(["-p", "process.execPath"])
+            .output()
+            .unwrap();
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/stdio.cjs");
+        let output = self.call(&[
+            "mcp",
+            "add",
+            "demo",
+            std::str::from_utf8(&node.stdout).unwrap().trim(),
+            fixture.to_str().unwrap(),
+            self.0.join("duplicate").to_str().unwrap(),
+        ]);
+        assert_eq!(output["tools"], 2);
+    }
+}
+#[test]
+fn mcp_roundtrip() {
+    let c = Case::new("mcp");
+    c.register();
+    assert_eq!(c.call(&["mcp", "list"])[0]["tools"], 2);
+    assert_eq!(
+        c.call(&["describe", "demo.echo"])["tool"]["inputSchema"]["type"],
+        "object"
+    );
+    assert!(c.call(&["search", "demo.echo"])[0].get("tool").is_none());
+    c.skill("skills", "speed");
+    c.call(&["index", "skills"]);
+    c.call(&["mcp", "refresh", "demo"]);
+    fs::write(c.0.join("duplicate"), "").unwrap();
+    assert!(
+        !c.cmd()
+            .args(["mcp", "refresh", "demo"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(c.call(&["mcp", "list"])[0]["tools"], 2);
+    assert_eq!(
+        c.call(&["call", "demo.echo", r#"{"text":"merhaba"}"#])["content"][0]["text"],
+        "merhaba"
+    );
+    let mut p = c
+        .cmd()
+        .arg("exec")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    p.stdin
+        .take()
+        .unwrap()
+        .write_all(b"return (await catalog.call('demo.echo',{text:'hello'})).content[0].text")
+        .unwrap();
+    let out = p.wait_with_output().unwrap();
+    assert_eq!(out.stdout, b"\"hello\"\n");
+    c.call(&["mcp", "remove", "demo"]);
+    assert_eq!(c.call(&["list"]).as_array().unwrap().len(), 1);
+    assert!(
+        !c.cmd()
+            .args(["describe", "demo.other"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+struct Server(std::process::Child, String);
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+const TOKEN: &str = "00000000000000000000000000000000";
+impl Server {
+    fn start(c: &Case, args: &[&str]) -> Self {
+        use std::io::{BufRead, BufReader};
+        let mut p = c
+            .cmd()
+            .args(["serve", "--port", "0"])
+            .args(args)
+            .env("UTH_API_TOKEN", TOKEN)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(p.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        Self(p, line.trim().strip_prefix("http://").unwrap().to_owned())
+    }
+    fn request(&self, route: &str, headers: &str, body: &str, expected: u16) -> Value {
+        use std::io::Read;
+        let mut s = std::net::TcpStream::connect(&self.1).unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .unwrap();
+        let method = if body.is_empty() { "GET" } else { "POST" };
+        write!(s,"{method} {route} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {headers}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",self.1,body.len()).unwrap();
+        let mut raw = String::new();
+        s.read_to_string(&mut raw).unwrap();
+        assert!(raw.starts_with(&format!("HTTP/1.1 {expected} ")), "{raw}");
+        serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap()
+    }
+}
+#[test]
+fn rest_loopback() {
+    let c = Case::new("rest");
+    c.skill("skills", "website performance");
+    c.call(&["index", "skills"]);
+    c.register();
+    let body = r#"{"id":"demo.echo","input":{"text":"merhaba"}}"#;
+    let s = Server::start(&c, &[]);
+    s.request("/v1/capabilities", "incorrect", "", 401);
+    s.request(
+        "/v1/capabilities",
+        &format!("{TOKEN}\r\nOrigin: https://example.org"),
+        "",
+        403,
+    );
+    assert_eq!(
+        s.request("/v1/search?q=web-perf%7Cspeed", TOKEN, "", 200)[0]["id"],
+        "web-perf"
+    );
+    s.request("/v1/search?q=a&limit=0", TOKEN, "", 400);
+    assert!(
+        s.request("/v1/skills/web-perf/content", TOKEN, "", 200)["content"]
+            .as_str()
+            .unwrap()
+            .contains("secretword")
+    );
+    assert!(
+        s.request("/v1/capabilities/demo.echo", TOKEN, "", 200)
+            .get("location")
+            .is_none()
+    );
+    s.request("/v1/memory", TOKEN, "", 404);
+    s.request("/v1/actions/run", TOKEN, body, 403);
+    let a = Server::start(&c, &["--allow", "demo.echo"]);
+    a.request(
+        "/v1/actions/run",
+        TOKEN,
+        &body.replace("demo.echo", "demo.other"),
+        403,
+    );
+    assert_eq!(
+        a.request("/v1/actions/run", TOKEN, body, 200)["content"][0]["text"],
+        "merhaba"
+    );
+}
+
+#[test]
+fn project_knowledge() {
+    let c = Case::new("docs");
+    fs::create_dir_all(c.0.join("one/wiki")).unwrap();
+    fs::create_dir_all(c.0.join("two")).unwrap();
+    let doc = c.0.join("one/wiki/guide.md");
+    fs::write(
+        &doc,
+        format!("# Title\n{}\nneedle result\n", "x\n".repeat(22)),
+    )
+    .unwrap();
+    let call = |args: &[&str]| c.call(&[&["docs", "--folder", "one"][..], args].concat());
+    assert_eq!(call(&["index", "one/wiki"])["files"], 1);
+    let hit = c.call(&["docs", "--folder", "one/wiki", "search", "missing|needle"]);
+    assert_eq!(hit[0]["line"], 25);
+    assert!(
+        hit[0]["excerpt"]
+            .as_str()
+            .unwrap()
+            .contains("needle result")
+    );
+    assert!(
+        !c.cmd()
+            .args(["docs", "--folder", "two", "search", "needle"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fs::write(&doc, "# next\n```\nunclosed code\n").unwrap();
+    assert!(
+        !c.cmd()
+            .args(["docs", "--folder", "one", "search", "needle"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    call(&["refresh"]);
+    assert_eq!(call(&["search", "needle"]), serde_json::json!([]));
+    assert_eq!(call(&["search", "unclosed"])[0]["line"], 3);
+    call(&["remove"]);
+    assert!(doc.exists());
+}
+
+fn piped(c: &Case, args: &[&str], input: &[u8]) -> Value {
+    let mut p = c
+        .cmd()
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    p.stdin.take().unwrap().write_all(input).unwrap();
+    let o = p.wait_with_output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    serde_json::from_slice(&o.stdout).unwrap()
+}
+#[test]
+fn output_roundtrip() {
+    let c = Case::new("outputs");
+    let sample = format!("{}failure_middle{}", "a".repeat(32765), "b".repeat(67000));
+    let data = piped(&c, &["output", "capture"], sample.as_bytes());
+    assert_eq!(data["bytes"], sample.len());
+    let id = data["output_id"].as_str().unwrap();
+    assert!(!data.to_string().contains("failure_middle"));
+    assert_eq!(
+        c.call(&["output", "search", id, "MISSING|Failure_middle"])[0]["offset"],
+        32765
+    );
+    assert_eq!(c.call(&["output", "read", id])["next"], 16384);
+    assert_eq!(
+        c.cmd()
+            .args(["--full", "output", "read", id])
+            .output()
+            .unwrap()
+            .stdout,
+        sample.as_bytes()
+    );
+    c.call(&["output", "forget", id]);
+    assert!(
+        !c.cmd()
+            .args(["output", "read", id])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let large = piped(&c, &["exec"], b"return 'z'.repeat(20000)");
+    assert!(large["output_id"].is_string());
+    let f = fs::File::open(
+        c.0.join(".uth/outputs")
+            .join(large["output_id"].as_str().unwrap()),
+    )
+    .unwrap();
+    f.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+    assert!(
+        !c.cmd()
+            .args(["output", "read", large["output_id"].as_str().unwrap()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(piped(&c, &["output", "capture"], b"short"), "short");
+}
+#[cfg(unix)]
+#[test]
+fn output_failure_code() {
+    let c = Case::new("exit");
+    c.call(&["add", "shell", "/bin/sh", "test"]);
+    let r = c
+        .cmd()
+        .args(["run", "shell", "--", "-c", "printf failed >&2; exit 17"])
+        .output()
+        .unwrap();
+    assert_eq!(r.status.code(), Some(17));
+    assert_eq!(r.stderr, b"failed");
+}
+
+#[test]
+fn weak_matches_do_not_invent_a_specialist() {
+    let c = Case::new("irrelevant");
+    c.skill("skills", "Query the user's browser profile.");
+    c.call(&["index", "skills"]);
+    assert_eq!(
+        c.call(&["search", "sqlite query report aggregation"]),
+        serde_json::json!([])
+    );
+    assert_eq!(
+        c.call(&["search", "query browser profile information"])[0]["id"],
+        "web-perf"
+    );
+    assert_eq!(c.call(&["search", "query"])[0]["id"], "web-perf");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "Creates temporary entries in the local macOS login Keychain"]
+fn vault_scope_and_masking() {
+    let c = Case::new("vault");
+    fs::create_dir_all(c.0.join("sub/nested")).unwrap();
+    let set = |scope: &[&str], value: &str| {
+        let mut child = c
+            .cmd()
+            .arg("vault")
+            .args(scope)
+            .args(["set", "UTH_TEST_TOKEN", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(value.as_bytes())
+            .unwrap();
+        let o = child.wait_with_output().unwrap();
+        assert!(o.status.success());
+        assert!(!String::from_utf8_lossy(&o.stdout).contains(value));
+    };
+    set(&["--global"], "global-test");
+    set(&[], "root-test");
+    set(&["--folder", "sub"], "sub-test");
+    let run = |value: &str| {
+        let o = c
+            .cmd()
+            .current_dir(c.0.join("sub/nested"))
+            .args([
+                "vault",
+                "run",
+                "UTH_TEST_TOKEN",
+                "--",
+                "/bin/sh",
+                "-c",
+                r#"test "$UTH_TEST_TOKEN" = "$1" || exit 7
+        printf '%s' "$UTH_TEST_TOKEN"
+        printf '%s' "$UTH_TEST_TOKEN" >&2
+        exit 17"#,
+                "sh",
+                value,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(17));
+        assert_eq!(o.stdout, b"[REDACTED]");
+        assert_eq!(o.stderr, b"[REDACTED]");
+    };
+    run("sub-test");
+    c.call(&["vault", "--folder", "sub", "forget", "UTH_TEST_TOKEN"]);
+    run("root-test");
+    c.call(&["vault", "forget", "UTH_TEST_TOKEN"]);
+    run("global-test");
+    c.call(&["vault", "--global", "forget", "UTH_TEST_TOKEN"]);
+    assert!(
+        !c.cmd()
+            .args(["vault", "run", "UTH_TEST_TOKEN", "--", "/usr/bin/true"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn doctor_detects_missing_sources() {
+    let c = Case::new("doctor");
+    c.skill("skills/check", "Inspect performance");
+    c.call(&["index", "skills"]);
+    assert_eq!(c.call(&["doctor"])["ok"], true);
+    fs::remove_file(c.0.join("skills/check/SKILL.md")).unwrap();
+    assert_eq!(
+        c.call(&["doctor"])["missing"],
+        serde_json::json!(["web-perf"])
+    );
+}
+
+#[test]
+fn repeated_matches_survive_a_crowded_shortlist() {
+    let c = Case::new("votes");
+    for (id, desc) in [
+        ("primary", "first"),
+        ("other", "secondary"),
+        ("shared", "secondary third"),
+    ] {
+        let dir = c.0.join("skills").join(id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {id}\ndescription: {desc}\n---"),
+        )
+        .unwrap();
+    }
+    c.call(&["index", "skills"]);
+    assert_eq!(c.call(&["search", "secondary"])[0]["id"], "other");
+    let result = c.call(&["search", "first|secondary|third", "--limit", "2"]);
+    assert_eq!(result[0]["id"], "primary");
+    assert_eq!(result[1]["id"], "shared");
+}
+
+#[test]
+#[cfg(unix)]
+fn shared_session_is_local_to_the_working_directory() {
+    let c = Case::new("sc");
+    let node = Command::new("node")
+        .args(["-p", "process.execPath"])
+        .output()
+        .unwrap();
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/stdio.cjs");
+    c.call(&[
+        "mcp",
+        "add",
+        "--session",
+        "fixture",
+        std::str::from_utf8(&node.stdout).unwrap().trim(),
+        fixture.to_str().unwrap(),
+        "duplicate",
+    ]);
+    let nested = c.0.join("nested");
+    fs::create_dir(&nested).unwrap();
+    let request = ["call", "fixture.echo", r#"{"text":"test-process"}"#];
+    let first = c.call(&request);
+    assert_eq!(first, c.call(&request));
+    let other = c.cmd().current_dir(&nested).args(request).output().unwrap();
+    assert!(
+        other.status.success(),
+        "{}",
+        String::from_utf8_lossy(&other.stderr)
+    );
+    assert_ne!(
+        first,
+        serde_json::from_slice::<Value>(&other.stdout).unwrap()
+    );
+    let stop = ["mcp", "stop", "fixture"];
+    assert_eq!(c.call(&stop)["stopped"], "fixture");
+    assert!(
+        c.cmd()
+            .current_dir(nested)
+            .args(stop)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn remote_requires_https_and_a_local_vault_entry() {
+    let c = Case::new("https");
+    for url in [
+        "http://example.org",
+        "https://user@example.org",
+        "https://example.org/?secret=value",
+        "https://example.org/mcp",
+    ] {
+        let o = c
+            .cmd()
+            .args(["mcp", "add-http", "test", url, "--vault-key", "MISSING_KEY"])
+            .output()
+            .unwrap();
+        assert!(!o.status.success());
+        let msg = String::from_utf8_lossy(&o.stderr);
+        assert!(!msg.contains("secret=value"));
+        assert_eq!(
+            msg.contains("No vault entry"),
+            url == "https://example.org/mcp"
+        );
+    }
+    assert_eq!(c.call(&["mcp", "list"]), serde_json::json!([]));
+}
+
+#[test]
+fn compound_name_across_alternatives() {
+    let c = Case::new("compound");
+    c.skill("skills", "website speed");
+    c.call(&["index", "skills"]);
+    c.call(&["add", "open", "/bin/echo", "open web app"]);
+    assert_eq!(
+        c.call(&["search", "open web app|perf"])[0]["id"],
+        "web-perf"
+    );
+    assert_eq!(
+        c.call(&["search", "open web app|perf|open"])[0]["id"],
+        "open"
+    );
+}

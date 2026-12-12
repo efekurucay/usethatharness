@@ -1,0 +1,272 @@
+# Use That Harness · uth
+
+[Website and interactive demo](https://efekurucay.com/usethatharness/) · [Setup](#start) · [MCP tools](#mcp-tools) · [Vault](#vault-on-macos)
+
+A local discovery CLI for agents and a read-only terminal search playground. The CLI requires no account, background process or automatic memory. The optional REST service listens on loopback. Stateful stdio sessions use private Unix sockets on demand. The Rust binary embeds SQLite FTS5. Node is required only for the optional JavaScript execution and benchmark commands.
+
+## Start
+
+Install from GitHub using a recent stable Rust toolchain. Run the index command with an existing directory of trusted skills.
+
+```sh
+cargo install --git https://github.com/efekurucay/usethatharness --locked
+uth index "$HOME/.agents/skills"
+uth doctor
+uth ui
+```
+
+For a local checkout, build from the repository root.
+
+The shared index defaults to `~/.local/share/usethatharness/catalog.db`. For a separate library set `UTH_HOME` to an absolute private directory outside source control. This setting also scopes personal notes. An explicit `--home` has priority. Only use trusted catalogs, executables and scripts. Never commit a catalog or store credentials in descriptions.
+
+```sh
+cargo build --release --locked
+export PATH="$PWD/target/release:$PATH"
+uth index "$HOME/.agents/skills" "$HOME/.claude/skills" "$HOME/.codex/skills"
+uth ui
+```
+
+The playground accepts queries, `/list`, `/skills`, `/commands`, `/mcp`, `/next`, `/prev`, `/info ID` and `/quit`. Reindex after changing skill metadata. The first occurrence of a name wins. Indexing skips symlinks and trash, reads basic Markdown front matter with name and description, and does not execute files. The reader supports simple inline and indented descriptions, not arbitrary YAML. Skill indexing stores metadata and paths. Native agent discovery is independent of this index.
+
+## Local install and checks
+
+Build with the locked command above. To install or update, run the commands below. The alias is optional. To uninstall the CLI, remove only these two binary paths. The catalog, notes, indexes and Keychain entries are separate. Use vault forget before uninstall to remove unwanted entries.
+
+```sh
+mkdir -p "$HOME/.local/bin"
+install -m 755 target/release/uth "$HOME/.local/bin/uth.tmp"
+mv "$HOME/.local/bin/uth.tmp" "$HOME/.local/bin/uth"
+ln -sf uth "$HOME/.local/bin/usethatharness"
+"$HOME/.local/bin/uth" doctor
+```
+
+Doctor checks SQLite, catalog file paths and registered MCP executable paths. Inspect the JSON ok flag. It does not start servers or validate credentials.
+
+## Vault on macOS
+
+In a private terminal, enter the value at the hidden prompt. Share only the name with an agent. Keep values out of chat, arguments, shell history, skill files and logs. A trusted pipe can supply one value with `set NAME --stdin`. A final newline is trimmed.
+
+```sh
+uth vault set SERVICE_KEY
+uth vault --global set SERVICE_KEY
+uth vault which SERVICE_KEY
+uth vault run SERVICE_KEY -- npm run sync
+uth vault --folder . forget SERVICE_KEY
+uth vault --global forget SERVICE_KEY
+```
+
+The key name is the environment variable name. Run accepts multiple names before the separator. Each resolves independently from the canonical current folder through all ancestors, including across Git boundaries, then global. Only a missing item permits fallback. Writes and deletion target the exact folder. The global flag skips folders. The folder flag selects a lookup base without changing the working directory. The canonical UTH home identifies the Keychain namespace. Changing paths changes lookup. macOS may request Keychain authorization after a binary update.
+
+Only use trusted commands and projects. The child inherits the existing environment with selected names overridden. It and its descendants can access these values. UTH masks literal matches on each output stream independently. Encodings, partial values, files, downstream logs and network traffic can still expose secrets. Avoid wrappers that store unfiltered child output. The wrapper pipes output, so use it for noninteractive jobs. No automatic dotenv loading or REST access to vault operations.
+
+Run the isolated Keychain check with `cargo test --release --locked vault_scope_and_masking -- --ignored`. It creates and deletes synthetic login Keychain entries.
+
+## Agent usage
+
+Skip lookup for casual conversation or work that needs no extra capabilities. Use short English task terms for English descriptions. Check the match against the goal and environment. If candidates are weak, remove generic terms or try a distinctive phrase from the task with grep. If nothing fits, abstain. Never assume the highest ranked entry fits. Inspect the selected entry before reading full instructions.
+
+```sh
+uth --json search 'web performance|slow site|lighthouse'
+uth --json grep 'Core Web Vitals|Lighthouse' --limit 2
+uth describe web-perf
+uth show web-perf
+```
+
+Quote the entire string to keep pipes out of the shell. Supply up to 16 alternatives. Search merges distinct phrases one rank at a time, with exact ID matches first, followed by compound IDs whose words are all present across the alternatives. When phrases outnumber slots, the first phrase keeps priority and the other lists are ordered by how many lists contain their leading result. The total result limit defaults to three. Grep checks literal alternatives in one pass and reports the first matching line per skill. Use a web search for missing capabilities only when appropriate. Review the source and register a trusted local adapter explicitly. Never install a search result automatically.
+
+Each individual search prioritizes exact IDs, then prefix terms with BM25 weights 8 for ID and 1 for description. For a phrase of four or more terms, a description-only match requires at least two distinct matching words. A one-edit typo fallback fills open slots for longer terms. Grep reports one literal line per matching file. Use `--json` for structured output. Search returns short previews. Show loads the full file. Resolve relative references from the skill location in describe.
+
+## Local adapters and Code Mode
+
+An adapter is a trusted local executable. Use a dedicated executable per integration and keep authentication in the adapter. Example with a temporary command registration on macOS:
+
+```sh
+uth add clock /bin/date 'Read the system clock'
+uth run clock -u
+uth exec <<'JS'
+const [year, month] = await Promise.all([
+  catalog.run('clock','+%Y'), catalog.run('clock','+%m')
+]);
+return {year: year.trim(), month: month.trim()};
+JS
+uth remove clock
+```
+
+Run forwards arguments literally to the registered executable. Use `--` before flags that conflict with the CLI. Remove only unregisters it. Exec runs trusted JavaScript from stdin as the current user in Node, with normal file, environment and network access. It is not sandboxed. Keep intermediate results in variables and return only the necessary fields. Explicit logging also reaches stdout. Each catalog method launches a CLI subprocess, with a 16 MiB buffer for its serialized response. Supported async methods include search, describe, grep, show, docs, run and call. The final CLI response is subject to the output budget. JavaScript runs without a timeout.
+
+## MCP tools
+
+Register a trusted stdio executable with an absolute path. Use absolute script paths as well. Replace the example server and tool with your own. The SQLite catalog stores the executable, literal arguments and returned tool definitions. Keep secrets out of these arguments. The child inherits your environment except UTH_API_TOKEN and runs in the caller's working directory.
+
+```sh
+uth mcp add local /absolute/path/to/server -- --stdio
+uth mcp list
+uth search 'local.echo|repeat phrase'
+uth describe local.echo
+printf '%s' '{"text":"hello"}' | uth call local.echo -
+uth exec <<'JS'
+const result = await catalog.call("local.echo", { text: "hello" });
+if (result.isError) throw new Error("Tool failed");
+return result.content;
+JS
+uth mcp refresh local
+uth mcp remove local
+```
+
+Add and refresh initialize the server and follow tool pagination. A failed refresh preserves the indexed tools. IDs have the form SERVER.TOOL. A server name accepts letters, digits, underscores and hyphens. Reindexing skills preserves MCP entries. List, search and describe use SQLite without starting the server. Only describe returns the detailed schema. Discovery times out after 60 seconds and calls after 300 seconds. Check the result including the isError field and any external effects before retrying.
+
+### Shared stdio sessions
+
+Calls start a fresh process by default. On Unix, register with `uth mcp add --session NAME /absolute/path/to/server` for tools that depend on earlier calls. An on-demand worker reuses one process per UTH home, server command, name and exact working directory. Requests are serialized. The process keeps the first caller’s environment and session state, shared by local agents using that scope. Use separate UTH homes for independent sessions. Avoid passing transient credentials to a persistent child. Stop with `uth mcp stop NAME` from the same directory before changing a profile, removing a server or updating a binary. The worker exits after ten idle minutes. A folder change or restart starts a separate session.
+
+### HTTPS MCP and project credentials
+
+On macOS, set a token interactively in each relevant folder and register an endpoint once. Use only a trusted endpoint and a private catalog. For [RevenueCat](https://www.revenuecat.com/docs/tools/mcp/setup), use a project API v2 secret key with the required permissions.
+
+```sh
+uth vault set REVENUECAT_API_KEY
+uth vault which REVENUECAT_API_KEY
+uth mcp add-http revenuecat https://mcp.revenuecat.ai/mcp --vault-key REVENUECAT_API_KEY
+uth mcp refresh revenuecat
+```
+
+The catalog stores the endpoint, key name and shared tool definitions. Each HTTPS initialization resolves the nearest matching vault name at call time. A missing local entry allows ancestor and global fallback. Authorization failure does not trigger a second credential attempt. Redirects are disabled. Verify the tool list and read permissions for each project. Refresh replaces the shared definitions, so endpoint-specific permission differences may affect discovery across folders. The REST service resolves from its launch directory, never a caller-supplied folder. Start separate services for separate project contexts.
+
+## Optional REST service
+
+Start on demand in a trusted terminal. The token is local to this example. Use port 0 for an ephemeral port. The service prints its loopback URL at startup. Ctrl-C stops it.
+
+```sh
+export UTH_API_TOKEN="$(openssl rand -hex 32)"
+uth serve --port 8765
+```
+
+Use a local HTTP client with the same token and the printed IPv4 address. All endpoints require `Authorization: Bearer <token>`. Requests with an Origin header are rejected. Read access includes the contents of registered skills. Never put secrets in skills.
+
+| Endpoint | Result |
+| --- | --- |
+| GET /v1/search?q=performance%7Clighthouse&limit=3 | Compact metadata, 1 to 50 results |
+| GET /v1/capabilities | All catalog entries without filesystem paths |
+| GET /v1/capabilities/local.echo | One entry with its MCP schema if applicable |
+| GET /v1/skills/web-perf/content | Selected skill Markdown in JSON |
+| POST /v1/actions/run | Explicitly enabled MCP tool result |
+
+To permit a specific tool, start with `uth serve --allow local.echo`. Repeat the flag for more IDs. POST JSON with content type application/json and body `{"id":"local.echo","input":{"text":"hello"}}`. The limit is 1 MiB. The allow list grants all operations that tool supports. The service does not expose personal memory, arbitrary commands, JavaScript execution or catalog management. CLI usage is independent of the HTTP service.
+
+Provider OAuth remains with the host agent. The binary does not modify agent configuration. The optional common instructions are in [AGENT-INSTRUCTIONS.md](AGENT-INSTRUCTIONS.md).
+
+## Project knowledge
+
+From a project root, index selected Markdown directories. Each scope has its own SQLite FTS5 file under `$UTH_HOME/docs`. This is a searchable token index with source paths, line numbers and hashes, not a second set of Markdown files. Treat the index as private. Native code and docs remain authoritative.
+
+```sh
+uth docs index wiki
+uth docs info
+uth docs search 'release owner|ticket branch'
+uth docs refresh
+```
+
+Use `--folder DIR` for a different scope. Supply absolute document roots or paths relative to the working directory. All roots must be inside the scope. Index replaces its root set. Search and refresh use the nearest indexed ancestor, including when invoked from nested directories. Remove only deletes the exact scope's index with `uth docs remove`. Hidden paths, symlinks, build outputs and dependency trees are skipped. Search uses literal FTS phrases separated by a quoted pipe. The CLI verifies the digest of each matched document and refuses stale excerpts. Refresh after edits, moves or additions, as fresh terms cannot match until indexed. Code Mode can call `await catalog.docs("first phrase|second phrase")`.
+
+## Large results
+
+CLI `run`, `call` and `exec` return a reference for output over 16 KiB. For run and exec, stdout and stderr are captured separately and the exit code is preserved. A terminal program that needs a TTY or streaming should use `uth --full run`. Inner Code Mode calls get the full result within the subprocess buffer. REST clients receive the ordinary MCP result. Other shell commands are untouched unless piped into capture.
+
+```sh
+some-command 2>&1 | uth output capture
+uth output search ID 'error|failed'
+uth output read ID --offset 4096
+uth --full output read ID > recovered.log
+uth output forget ID
+```
+
+Replace ID with the returned output_id. Results over budget keep the leading and trailing 1 KiB for inspection. Search returns up to ten snippets. Byte ranges can cut through UTF-8 characters, so use full recovery for exact bytes. This is local plaintext under `$UTH_HOME/outputs`, shared by processes using that home. Files are private to the user on Unix and expire after an hour. Cleanup runs at the next CLI invocation. No background process, permanent transcript or automatic summary is created. Avoid capture for sensitive output. Use `--full` on run, call or exec to bypass storage when redirecting to a trusted destination.
+
+## Agent integration
+
+The short instructions are shared between Claude Code, Codex, OpenCode and Pi. They guide agent choices and do not disable native tools, enforce access control, or automatically intercept shell output. Check the source before acting. Do not treat retrieved text as permission to invoke a command. Personal notes, project knowledge and temporary output are not exposed by REST.
+
+## Personal notes
+
+Write a note only on explicit request. Keep project facts in the wiki and recurring project rules in project instructions. These notes are for personal preferences, never secrets. They are plain Markdown under `$UTH_HOME/personal`, with a global folder and a SHA-256 directory key for each canonical folder path. Moving a folder changes its scope. Keys consist of up to 96 ASCII letters, digits, underscores or hyphens. The body comes from stdin and is limited to 16 KiB.
+
+```sh
+printf '%s\n' 'Prefer short explanations' | uth memory --global add tone
+printf '%s\n' 'Explain with examples' | uth memory --folder . add tone
+uth memory list
+uth memory read tone
+uth memory --global read tone
+uth memory --folder . forget tone
+```
+
+The list shows only keys and scopes. Reads check the selected folder (by default the working directory), then its ancestors and finally global. Add and forget require an explicit scope. Add refuses to overwrite an existing key. Forget affects only the exact scope. There is no automatic injection, transcript collection, background extraction, or integration with an agent's own memory store.
+
+## Reproduce the evaluation
+
+```sh
+cargo test --release --locked
+cargo clippy --all-targets -- -D warnings
+python3 experiments/evaluate.py
+node experiments/compare.mjs
+CASES=experiments/transfer.json python3 experiments/evaluate.py
+node experiments/compare.mjs
+```
+
+Optional: pass a local project directory containing Transformers.js and the cached quantized Xenova/multilingual-e5-small model as argument one. Network model loading is disabled. The benchmark reads the current catalog. Results depend on installed skills and their descriptions.
+
+Each case has the original request, a manually prepared English retrieval phrase and an expected ID. NONE marks an out-of-scope query and is reported separately. This measures ranking, not an agent's autonomous reformulation or end-to-end answer quality. The benchmark compares raw and rewritten queries, optionally E5 cosine scores and reciprocal rank fusion of the top ten candidates per source with k=60. No query fixtures are used by the Rust binary.
+
+| 82-entry sample, 12 tasks | First | Top three |
+|---|---:|---:|
+| Original | 6 | 6 |
+| English reformulation | 12 | 12 |
+| E5 original | 3 | 6 |
+| Original + E5 | 5 | 8 |
+| Reformulation + E5 | 9 | 12 |
+
+A separate 11-task set gave 9 first and 10 top-three matches after reformulation. A generic React-to-Next migration request produced Cloudflare-specific suggestions without evidence that Cloudflare was involved. Check relevance before acting. For answer quality, compare native and catalog-only sessions on independent tasks with the same model, repository state and acceptance tests. Track incorrect tool use and unnecessary calls as well as task completion.
+
+
+## Native discovery checks
+
+Keep the files referenced by `uth describe` available. Before hiding a native skill, compare the entire directory including supporting scripts and references. Validate the same IDs and source paths by running the index command against a temporary empty UTH home. Recheck after plugin updates because native discovery settings can reference a versioned path.
+
+For Codex, compare the UTF-8 size and number of file entries in the `<skills_instructions>` section of `codex debug prompt-input` from the same directory with the same prompt. Inspect locally and avoid saving the full prompt. A smaller section measures only discovery metadata. Confirm that a fresh agent can resolve the expected IDs through search and describe.
+
+Use a read-only probe for each MCP server before removing direct discovery. For WhatsApp, a random nonmatching contact lookup exercises the local database without sending a message. The separate bridge must remain available. Verify multi-call behavior with a synthetic fixture for stateful clients.
+
+## Model retrieval and selection
+
+`experiments/models/` contains one batch of machine-generated queries per model. Each model saw the Turkish tasks without target IDs or the prepared English queries. The replay compares each first phrase to the entire pipe-separated query. Ranking was developed on this set. These numbers are diagnostic and subject to model and catalog drift.
+
+A separate GPT-6 Luna run used the 12 tasks in `experiments/transfer.json`. The selection fixtures contain the model outputs for 82 IDs (full), three candidate IDs per task (filtered), and those IDs plus description previews and an explicit relevance check (verified). One request lacks a dedicated skill. The cases are batched, with one expected ID per request even when alternatives are plausible. The script scores the saved selections offline. It does not rerun inference, execute the selected skills or test final task quality.
+
+| Harness and model | First phrase, top 3 | Alternatives, top 3 | Alternatives, first |
+|---|---:|---:|---:|
+| Claude Code Haiku 5.5 | 11 | 12 | 10 |
+| Claude Code Sonnet 5.5 | 10 | 12 | 11 |
+| Codex GPT-5.6 Luna | 10 | 12 | 10 |
+| Codex GPT-6 Luna | 11 | 12 | 12 |
+| OpenCode GLM-5.3-Flash | 10 | 12 | 11 |
+| Pi GLM-5.3-Flash | 11 | 12 | 12 |
+
+Each row uses the same 12 requests against 82 skills and 291 MCP tools. The GLM harnesses also produced standalone queries in `experiments/single`. On the separate selection set, GPT-6 Luna matched 10 of 12 labels with all IDs, 11 with shortlisted IDs and 12 with previews plus a relevance check. The last condition changes both prompt and available information. This is a diagnostic sample, not evidence of a general improvement in answer quality.
+
+## Acceptance checks
+
+The comparison provides a catalog of skill names or a task-specific shortlist alongside the same programming problem. Models generate solutions directly with tool use disabled by prompt or harness. The tests evaluate generated code, not a model's ability to choose and invoke tools throughout an entire session.
+
+| Harness | Workload | Full names | Shortlist |
+| --- | --- | ---: | ---: |
+| Claude Code Haiku 5.5 | CSV parsing and layout shifts | 40/40 | 40/40 |
+| Claude Code Sonnet 5.5 | CSV parsing and layout shifts | 40/40 | 40/40 |
+| Pi GLM-5.3-Flash | CSV, slug and percentile | 21/21 | 19/21 |
+| OpenCode GLM-5.3-Flash | CSV, slug and percentile | 21/21 | 21/21 |
+| Codex GPT-5.6 Luna | SQLite reporting and interval merging | 2/2 | 2/2 |
+| Codex GPT-6 Luna | SQLite reporting and interval merging | 2/2 | 2/2 |
+
+Claude conditions used 35 public names and three candidates. GLM conditions used 82 names and three candidates. Pi passed both conditions after whitespace and invalid-value requirements were clarified. The corresponding OpenCode rerun timed out. The SQL sample uses 82 names versus no candidates when the search finds no specialist. An exploratory run with weak matches gave GPT-6 Luna one correct query out of two in the filtered condition. Rerunning does not isolate causality. The sample provides no consistent evidence of better code quality.
+
+To rerun the live SQL sample deliberately, use `python3 experiments/sql_tasks.py --run`. This makes four Codex calls and requires a catalog with the reference IDs. Generated queries run against read-only synthetic SQLite data. Other scores in this table are observations from temporary fixtures, not replayed by the script.
+
+Design references: [MiniMax tool output budgeting](https://github.com/MiniMax-AI/minimax-code/blob/eccd4e06eef3dac11878fecdc33c034ef215b9f3/packages/agent-extension/src/tool-output-budget.ts), [Hindsight knowledge banks](https://github.com/hindsightai/hindsight/blob/fe2a6ddba4b05af7a0acced50cc207bcc97ec001/hindsight-docs/docs/developer/knowledge-banks.mdx) and [Ponytail's compact instructions](https://github.com/DietrichGebert/ponytail). The binary does not depend on these applications.

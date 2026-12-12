@@ -1,0 +1,14 @@
+[
+ ["android telefonda uygulamayı aç","android phone launch application","android-phone"],
+ ["slaytları düzenle","edit presentation slides","pptx"],
+ ["excel hesaplama formülleri","spreadsheet formulas excel","xlsx"],
+ ["site neden yavaş","web performance lighthouse core web vitals","web-perf"],
+ ["derinlemesine kaynak taraması","deep research sources citations","deep-research"],
+ ["word belgesini düzelt","edit word document","docx"],
+ ["sosyal medyada gönderi zamanla","schedule social media posts","social-autoposter"],
+ ["wiki tutarlılığını doğrula","wiki consistency check","wiki-check"],
+ ["workers deploy wrangler","deploy workers wrangler cli","wrangler"],
+ ["pdf dosyasını oku","read pdf file","pdf"],
+ ["ekran kaydını kırp","trim video recording","video-edit"],
+ ["playwright testlerini taşı","migrate tests to playwright","playwright-migration"]
+]

@@ -1,0 +1,14 @@
+[
+ ["pdf faturaları tek dosyada birleştir","merge multiple invoice PDFs","pdf"],
+ ["siteden ürün fiyatlarını topla","extract product data by scraping websites","web-scraping"],
+ ["seyahat programı çıkar","plan itinerary for a trip","travel-planner"],
+ ["kendi alan adıma bot doğrulaması ekle","Cloudflare captcha bot protection widget","turnstile-spin"],
+ ["yeni bir beceri tanımlayalım","create reusable agent skill","skill-creator"],
+ ["kendi profilimle tarayıcı aç","launch browser using existing user profile cookies","ai-browser-profile"],
+ ["kod değişikliklerine göre commit hazırla","git commit staged changes message","source-command-commit"],
+ ["ekrandaki geçişleri daha doğal yapalım","natural UI easing transitions interaction animations","emil-design-eng"],
+ ["günün iş kaydını çıkar","daily engineering work log summary","worklog"],
+ ["sınav kağıdı hazırla","prepare printable exam questions sheet","exam-paper"],
+ ["hazır arayüzü iyileştir","redesign existing product interface","redesign-existing-projects"],
+ ["react uygulamasını next'e al","migrate React application to Next.js","NONE"]
+]
