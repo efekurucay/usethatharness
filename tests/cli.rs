@@ -5,6 +5,14 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
 };
+fn node_path() -> String {
+    let result = Command::new("node")
+        .args(["-p", "process.execPath"])
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    String::from_utf8(result.stdout).unwrap().trim().to_owned()
+}
 struct Case(PathBuf);
 impl Case {
     fn new(name: &str) -> Self {
@@ -68,14 +76,16 @@ fn retrieval() {
     );
     assert_eq!(c.call(&["list"]).as_array().unwrap().len(), 1);
 }
-#[cfg(unix)]
 #[test]
 fn command() {
     let c = Case::new("command");
-    c.call(&["add", "echo", "/bin/echo", "literal echo"]);
+    c.call(&["add", "echo", &node_path(), "literal echo"]);
     c.skill("examples", "Performance");
     c.call(&["index", "examples"]);
-    assert_eq!(c.call(&["run", "echo", "--", "$HOME"]), "$HOME\n");
+    assert_eq!(
+        c.call(&["run", "echo", "--", "-p", "process.argv[1]", "$HOME"]),
+        "$HOME\n"
+    );
     c.call(&["remove", "echo"]);
     assert_eq!(c.call(&["list"]).as_array().unwrap().len(), 1);
 }
@@ -212,16 +222,13 @@ fn terminal() {
 
 impl Case {
     fn register(&self) {
-        let node = Command::new("node")
-            .args(["-p", "process.execPath"])
-            .output()
-            .unwrap();
+        let node = node_path();
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/stdio.cjs");
         let output = self.call(&[
             "mcp",
             "add",
             "demo",
-            std::str::from_utf8(&node.stdout).unwrap().trim(),
+            &node,
             fixture.to_str().unwrap(),
             self.0.join("duplicate").to_str().unwrap(),
         ]);
@@ -474,14 +481,19 @@ fn output_roundtrip() {
     );
     assert_eq!(piped(&c, &["output", "capture"], b"short"), "short");
 }
-#[cfg(unix)]
 #[test]
 fn output_failure_code() {
     let c = Case::new("exit");
-    c.call(&["add", "shell", "/bin/sh", "test"]);
+    c.call(&["add", "shell", &node_path(), "test"]);
     let r = c
         .cmd()
-        .args(["run", "shell", "--", "-c", "printf failed >&2; exit 17"])
+        .args([
+            "run",
+            "shell",
+            "--",
+            "-e",
+            "process.stderr.write('failed'); process.exitCode=17",
+        ])
         .output()
         .unwrap();
     assert_eq!(r.status.code(), Some(17));
@@ -607,17 +619,14 @@ fn repeated_matches_survive_a_crowded_shortlist() {
 #[test]
 fn shared_session_is_local_to_the_working_directory() {
     let c = Case::new("sc");
-    let node = Command::new("node")
-        .args(["-p", "process.execPath"])
-        .output()
-        .unwrap();
+    let node = node_path();
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/stdio.cjs");
     c.call(&[
         "mcp",
         "add",
         "--session",
         "fixture",
-        std::str::from_utf8(&node.stdout).unwrap().trim(),
+        &node,
         fixture.to_str().unwrap(),
         "duplicate",
     ]);

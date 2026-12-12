@@ -177,7 +177,7 @@ pub async fn call(
 
 pub async fn stop(root: &Path, name: &str, argv: &[String]) -> Result<Value> {
     let file = socket(root, name, argv)?;
-    match Stream::connect(file).await {
+    match Stream::connect(&file).await {
         Ok(mut conn) => {
             send(&mut conn, b"stop").await?;
             let reply = timeout(Duration::from_secs(5), receive(&mut conn, 16)).await??;
