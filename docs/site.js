@@ -125,3 +125,17 @@ motion.onchange=()=>{paused=motion.matches;update()}
 new IntersectionObserver(([e])=>{visible=e.isIntersecting;update()}).observe(hero)
 resize()
 update()
+
+const options = $('.download details')
+document.addEventListener('click', event => {
+  if (!options.querySelector('summary').contains(event.target)) options.open = false
+})
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && options.open) {
+    options.open = false
+    options.querySelector('summary').focus()
+  }
+})
+options.addEventListener('focusout', event => {
+  if (event.relatedTarget && !options.contains(event.relatedTarget)) options.open = false
+})

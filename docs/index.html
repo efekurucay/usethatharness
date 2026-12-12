@@ -33,18 +33,29 @@
 <a class="github" href="https://github.com/efekurucay/usethatharness"><svg><use href="#git"/></svg>GitHub<svg class="up"><use href="#arrow"/></svg></a>
 </header>
 <div class="intro wrap">
-<div class="kicker"><i></i> Local-first agent toolkit</div>
+<div class="kicker"><i></i> Local CLI for coding agents</div>
 <h1>Use That<br><em>Harness</em></h1>
-<p>One local CLI for your coding agents. Find skills, call MCP tools, and search project docs without loading the whole catalog into context.</p>
-<div class="actions"><a class="button" href="#install"><b>❯_</b> Get started</a><a class="demo" href="#play"><span>▷</span>Try the demo</a></div>
+<p>Share skills, MCP tools and project docs across agents. Each agent looks up what it needs as it works.</p>
+<div class="actions">
+<div class="download">
+<a class="button" href="https://github.com/efekurucay/usethatharness/releases/latest/download/uth-macos-universal.tar.gz">
+<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M17.1 12.6c0-2.1 1.1-3.7 2.9-4.7-1.1-1.6-2.8-2.4-4.7-2.4-1.8 0-3 1-4 1-.9 0-2.3-1-3.9-.9C4.2 5.7 2 8.8 2 12.1c0 2.2.8 4.6 1.9 6.6 1 1.7 2.4 4.2 4.2 4.2 1.6 0 2.1-1 4.1-1 1.9 0 2.4 1 4 1 1.9 0 3.2-2.3 4.1-4 .5-.9.7-1.5 1-2.2-2.5-.9-4.2-2.4-4.2-4.1ZM15.7 3.5c.9-1.1 1.4-2.3 1.3-3.5-1.3.1-2.7.8-3.6 1.8-.9 1-1.4 2.3-1.3 3.5 1.4.1 2.6-.6 3.6-1.8Z"/></svg>Download for macOS</a>
+<details><summary aria-label="More install options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7" fill="none" stroke="currentColor" stroke-width="2.2"/></svg></summary>
+<div class="options">
+<a href="https://github.com/efekurucay/usethatharness/releases/latest">Release notes ↗<small>Apple silicon + Intel</small></a>
+<a href="#install">Install from source</a>
+<a href="https://github.com/efekurucay/usethatharness/releases/latest/download/SHA256SUMS">Download checksums ↓</a>
+</div></details></div>
+<a class="demo" href="#play">How it works <svg aria-hidden="true"><use href="#arrow"/></svg></a>
 </div>
-<div class="foot wrap"><a href="#play"><span>↓</span> Scroll to explore</a><button id="motion" aria-label="Pause animation"><span>Ⅱ</span> Motion on</button></div>
+</div>
+<div class="foot wrap"><a href="#play"><span>↓</span> Playground</a><button id="motion" aria-label="Pause animation"><span>Ⅱ</span> Motion on</button></div>
 </section>
 <div class="clients"><div class="wrap"><small>Works with</small><strong>Claude Code</strong><i>✦</i><strong>Codex</strong><i>✦</i><strong>OpenCode</strong><i>✦</i><strong>Pi</strong><i>✦</i><strong>Any shell</strong></div></div>
 <section class="wrap block" id="play">
-<div class="kicker"><i></i> Interactive playground</div>
-<h2>Only what you <em>need.</em></h2>
-<p>Pick a task to preview the commands your agent can run.</p>
+<div class="kicker"><i></i> Playground</div>
+<h2>Try <em>uth</em> in the terminal</h2>
+<p>Choose an example to see the command and its output.</p>
 <div class="lab">
 <div class="choices">
 <button data-task="skill" aria-pressed="true">Find a skill</button>
@@ -60,8 +71,8 @@
 </section>
 <section id="install"><div class="wrap block">
 <img src="mark.svg" width="54" height="54" alt="">
-<h2>Bring it <em>home.</em></h2>
-<p>Install from source with Git and a recent Rust toolchain.</p>
+<h2>Install <em>uth</em></h2>
+<p>On macOS, unpack the <a class="docs" href="https://github.com/efekurucay/usethatharness/releases/latest">universal download</a> and place <code>uth</code> on your PATH. The binary is ad hoc signed and not notarized by Apple. To build from source, use Git and a recent Rust toolchain.</p>
 <div class="copy"><code>cargo install --git https://github.com/efekurucay/usethatharness --locked</code><button aria-live="polite">Copy</button></div>
 <p class="note">Run <code>uth index ~/.agents/skills</code> with your own skills directory, then <code>uth ui</code> to browse. Vault uses macOS Keychain. JavaScript execution requires Node.js.</p>
 <a class="docs" href="https://github.com/efekurucay/usethatharness#start">Read the setup guide ↗</a>
