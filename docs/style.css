@@ -35,7 +35,7 @@ details[open] summary svg{transform:rotate(180deg)}
 .options a{display:flex;justify-content:space-between;padding:8px 12px;border-radius:8px}
 .options small{color:#626982}
 .demo{gap:10px;padding:0 23px;height:50px;border:1px solid #e7e7e9;background:white;border-radius:30px}
-.flow{position:relative;margin:50px auto 0;width:min(1180px,100%);height:240px;display:grid;place-items:center}
+.flow{position:relative;isolation:isolate;margin:50px auto 0;width:min(1180px,100%);height:240px;display:grid;place-items:center}
 .flow:before{content:"";position:absolute;inset:-64px 0;background:radial-gradient(#d9d8e3 1px,transparent 1.3px) center/10px 10px;mask-image:radial-gradient(ellipse,#000 5%,transparent 72%)}
 .sources,.agents{position:absolute;display:grid;grid-template-columns:repeat(3,1fr);justify-items:center;width:min(900px,100%);z-index:1}
 .sources{top:0}
