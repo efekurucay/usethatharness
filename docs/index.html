@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Use That Harness — One local CLI for your coding agents</title>
 <meta name="description" content="Give your coding agents a shared local catalog. Find skills, call MCP tools and search project docs on demand with uth.">
-<meta name="theme-color" content="#161f58">
+<meta name="theme-color" content="#ffffff">
 <link rel="canonical" href="https://efekurucay.com/usethatharness/">
 <meta property="og:url" content="https://efekurucay.com/usethatharness/">
 <meta property="og:title" content="Use That Harness">
 <meta property="og:type" content="website">
 <meta property="og:description" content="One local CLI for your coding agents. Discover skills, tools and project docs when you need them.">
 <link rel="icon" href="mark.svg?h=770863fede">
-<link rel="stylesheet" href="style.css?h=cbb2db4f23">
+<link rel="stylesheet" href="style.css?h=58cbfc6bd4">
 <script src="site.js?h=77f6543f6f" defer></script>
 </head>
 <body>
@@ -23,17 +23,14 @@
 <main>
 <section class="hero" id="top">
 <header class="wrap">
-<a class="brand" href="#top"><img src="mark.svg?h=770863fede" width="31" height="31" alt="">uth</a>
-<nav><a href="#install">Install</a><a href="https://github.com/efekurucay/usethatharness#readme">Docs</a>
-<a class="github" href="https://github.com/efekurucay/usethatharness"><svg><use href="#git"/></svg>GitHub</a></nav>
+<a class="brand" href="#top"><img src="mark.svg?h=770863fede" width="24" height="24" alt="">usethatharness</a>
+<nav><a href="#play">Playground</a><a href="#install">Install</a><a href="https://github.com/efekurucay/usethatharness#readme">Docs</a></nav>
+<a class="github" href="https://github.com/efekurucay/usethatharness"><svg><use href="#git"/></svg>GitHub</a>
 </header>
-<div class="layout wrap">
-<div class="intro">
-<h1>Use That Harness</h1>
-<p>Give your coding agents one local catalog of skills, MCP tools and project docs. Each agent loads only what it needs for the task.</p>
-<ul><li>Works with Claude Code, Codex and OpenCode</li>
-<li>Runs locally without an account</li>
-<li>Stores secrets in your system keychain</li></ul>
+<div class="intro wrap">
+<a class="release" href="https://github.com/efekurucay/usethatharness/releases/latest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 6 6 6-6 6m9-1h7"/></svg> Open-source CLI</a>
+<h1>One local catalog for<br>your coding agents.</h1>
+<p>Share skills, MCP tools and project docs across agents. Each agent finds and loads what it needs as it works.</p>
 <div class="actions">
 <div class="download">
 <a class="button" href="https://github.com/efekurucay/usethatharness/releases/latest">
@@ -50,9 +47,24 @@
 <a href="https://github.com/efekurucay/usethatharness/releases/latest">Release notes ↗</a>
 <a href="https://github.com/efekurucay/usethatharness/releases/latest/download/SHA256SUMS">Checksums ↓</a>
 </div></details></div>
-<a class="demo" href="#install">Setup guide <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+<a class="demo" href="#play">Try the demo <svg aria-hidden="true"><use href="#arrow"/></svg></a>
 </div>
 </div>
+<div class="flow" role="img" aria-label="Skills, MCP tools and project docs connect to Claude Code, Codex and OpenCode through uth.">
+<div class="sources">
+<span><svg viewBox="0 0 24 24"><path d="M3 7l9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5"/></svg>Skills</span>
+<span><svg viewBox="0 0 24 24"><path d="M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zm7 10v4"/></svg>MCP tools</span>
+<span><svg viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4"/></svg>Project docs</span>
+</div>
+<svg class="routes" viewBox="0 0 600 200" preserveAspectRatio="none" aria-hidden="true">
+<g id="links"><path class="route" d="M0 0V24Q0 62 40 62H260Q300 62 300 100M600 0V24Q600 62 560 62H340Q300 62 300 100M300 0V100"/>
+<circle class="node" cx="90" cy="62" r="4"/><circle class="node" cx="510" cy="62" r="4"/><circle class="node" cx="300" cy="36" r="4"/></g>
+<use href="#links" transform="rotate(180 300 100)"/>
+</svg>
+<span class="hub"><img src="mark.svg?h=770863fede" alt="" width="23" height="23">uth</span>
+<div class="agents"><span>Claude Code</span><span>Codex</span><span>OpenCode</span></div>
+</div>
+</section>
 <section id="play" aria-label="Command playground">
 <div class="bar"><h2><svg viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9-1h7"/></svg>Playground</h2><small>Simulated session</small></div>
 <div class="choices">
@@ -64,8 +76,6 @@
 <pre aria-live="polite" id="screen"><b>$ uth search 'site speed|lighthouse'</b>
   web-perf  ·  skill</pre>
 <div id="hint">Search short descriptions, then open the matching instructions.</div>
-</section>
-</div>
 </section>
 <section id="install"><div class="wrap block">
 <h2>Install uth</h2>

@@ -1,53 +1,59 @@
 @font-face{font-family:Manrope;src:url(fonts/manrope.woff2);font-weight:200 800;font-display:swap}
 @font-face{font-family:Plex;src:url(fonts/mono.woff2);font-display:swap}
 *{box-sizing:border-box}
-body{margin:0;font:500 16px/1.6 Manrope,sans-serif;color:#fff;background:#141d55}
+body{margin:0;font:500 16px/1.6 Manrope,sans-serif;color:#101012;background:white}
 a{color:inherit;text-decoration:none}
 a:hover{text-decoration:underline;text-underline-offset:4px}
 button,summary{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
 :focus-visible{outline:3px solid #8dacf8;outline-offset:3px}
 svg{width:19px;height:19px;flex:none}
 h1,h2,p,pre{margin:0}
-.wrap{width:min(1140px,88%);margin:auto}
-.hero{position:relative;isolation:isolate;background:radial-gradient(ellipse 52% 85% at 95% 40%,#6541dd,#2934a9 55%,transparent),#182262;overflow-x:clip}
-.hero:before{content:"";position:absolute;z-index:-1;width:56vw;aspect-ratio:1;right:-12vw;top:50%;transform:translateY(-50%);border-radius:50%;box-shadow:0 0 0 78px #747bff21,0 0 0 158px #647aff16}
+.wrap{width:min(1090px,92%);margin:auto}
+.hero{padding:24px 0 70px;background:radial-gradient(ellipse 540px 155px at 50% 4%,#efedfc,transparent)}
 header,nav,.brand,.github,.actions,.download,.button,summary,.demo,.bar,.bar h2,.copy,footer{display:flex;align-items:center}
 header,footer,.bar,.copy{justify-content:space-between}
-header{height:88px}
-.brand{font-size:27px;letter-spacing:-1.5px;font-weight:800;gap:8px}
-nav{gap:32px;font-size:14px;font-weight:700}
-.github{border:1px solid #ffffff4d;gap:9px;padding:8px 16px;border-radius:24px}
-.github:hover,.copy button:hover{background:#ffffff21;text-decoration:none}
-.layout{display:grid;grid-template-columns:1fr 46%;gap:6%;align-items:center;min-height:clamp(600px,calc(100svh - 88px),820px);padding:55px 0 125px}
-.intro{position:relative;z-index:1}
-h1{font-size:clamp(40px,4.45vw,61px);letter-spacing:-.045em;line-height:1.12;font-weight:800}
-.intro p{font-size:18px;line-height:1.65;color:#d3dbfc;margin:22px 0 28px;max-width:455px}
-ul{list-style:none;margin:0 0 36px;padding:0;font-size:15px;font-weight:600}
-li{display:flex;align-items:baseline;gap:12px;margin:9px 0}
-li:before{content:"";width:12px;height:6px;flex:none;border:solid #a7c0ff;border-width:0 0 2px 2px;transform:translateY(-3px) rotate(-45deg)}
-.actions{gap:26px;flex-wrap:wrap;font-weight:800;font-size:14px}
-.download{background:white;color:#192465;border-radius:32px}
-.button{padding:0 19px 0 23px;gap:10px;height:52px;border-radius:30px 0 0 30px}
-.button:hover,summary:hover,.options a:hover{background:#edf1ff;text-decoration:none}
-summary{list-style:none;justify-content:center;width:46px;height:52px;border-radius:0 30px 30px 0;position:relative}
-summary:before{content:"";position:absolute;left:0;height:24px;border-left:1px solid #d7dced}
+header{border-radius:36px;background:#111113;color:white;height:64px;padding:8px 9px 8px 26px;box-shadow:0 9px 22px #13122b15}
+.brand{gap:7px;font-size:19px;font-weight:650;letter-spacing:-.8px}
+nav{gap:34px;color:#c4c4c7;font-size:14px}
+.github{gap:8px;background:white;color:#151518;padding:12px 22px;border-radius:30px;font-size:14px;font-weight:700}
+.github:hover,.demo:hover,.options a:hover,.copy button:hover{background:#f2f2f6;text-decoration:none}
+.intro{text-align:center;padding-top:54px;position:relative;z-index:1}
+.release,.flow span{display:inline-flex;align-items:center;gap:8px;background:white;border:1px solid #e7e6ea;border-radius:30px;padding:6px 14px;color:#454451;font-size:13px;font-weight:600;box-shadow:0 2px 5px #17102d06}
+.release svg,.sources svg{color:#7057d6;width:17px;height:17px}
+h1{font-size:clamp(40px,5.3vw,73px);letter-spacing:-.055em;line-height:1.06;font-weight:700;margin:26px 0 19px}
+.intro p{font-size:18px;line-height:1.6;color:#626168;max-width:540px;margin:auto;text-wrap:balance}
+.actions{justify-content:center;gap:12px;flex-wrap:wrap;font-weight:700;font-size:14px;margin-top:28px}
+.download{position:relative;background:#111113;color:white;border-radius:32px}
+.button{padding:0 17px 0 22px;gap:9px;height:50px;border-radius:30px 0 0 30px}
+.button:hover,summary:hover{background:#323237;text-decoration:none}
+summary{list-style:none;justify-content:center;width:46px;height:50px;border-radius:0 30px 30px 0;position:relative}
+summary:before{content:"";position:absolute;left:0;height:24px;border-left:1px solid #ffffff44}
 summary::-webkit-details-marker{display:none}
 details[open] summary svg{transform:rotate(180deg)}
-.download{position:relative}
-.options{position:absolute;left:0;top:calc(100% + 8px);width:max(252px,100%);background:white;box-shadow:0 8px 34px #080d3433;border:1px solid #e5e8ee;border-radius:15px;padding:7px;max-height:min(75svh,var(--room,75svh));overflow:auto}
+.options{position:absolute;color:#161619;left:0;top:calc(100% + 8px);width:max(252px,100%);background:white;box-shadow:0 8px 34px #080d3433;border:1px solid #e5e8ee;border-radius:15px;padding:7px;max-height:min(75svh,var(--room,75svh));overflow:auto}
 .options.above{top:auto;bottom:calc(100% + 8px)}
 .options a{display:flex;justify-content:space-between;padding:8px 12px;border-radius:8px}
 .options small{color:#626982}
-.demo{gap:7px}
-.demo svg{transform:rotate(90deg)}
-#play{background:white;color:#151b38;border-radius:20px;box-shadow:0 18px 55px #080f4424;min-width:0;overflow:hidden}
+.demo{gap:10px;padding:0 23px;height:50px;border:1px solid #e7e7e9;background:white;border-radius:30px}
+.flow{position:relative;margin:50px auto 0;width:min(1180px,100%);height:240px;display:grid;place-items:center}
+.flow:before{content:"";position:absolute;inset:-64px 0;background:radial-gradient(#d9d8e3 1px,transparent 1.3px) center/10px 10px;mask-image:radial-gradient(ellipse,#000 5%,transparent 72%)}
+.sources,.agents{position:absolute;display:grid;grid-template-columns:repeat(3,1fr);justify-items:center;width:min(900px,100%);z-index:1}
+.sources{top:0}
+.agents{bottom:0}
+.flow span{box-shadow:0 4px 14px #22195409;padding:8px 15px;font-size:13px}
+.sources svg{stroke:currentColor;stroke-width:1.7;fill:none;stroke-linejoin:round;stroke-linecap:round}
+.routes{position:absolute;width:min(600px,66.6667%);height:200px}
+path.route{stroke:#cfcbe3;stroke-width:1.4;vector-effect:non-scaling-stroke;fill:none}
+circle.node{fill:#7657db;stroke:#ece7ff;stroke-width:5px;paint-order:stroke}
+.flow .hub{position:relative;background:#121215;color:white;font-size:21px;font-weight:700;letter-spacing:-.7px;padding:9px 22px;box-shadow:0 0 0 6px #f3f1fa,0 6px 23px #37268218}
+#play{width:min(740px,92%);margin:auto;border:1px solid #e5e5ea;border-radius:20px;box-shadow:0 10px 40px #21193508;overflow:hidden;scroll-margin-top:40px}
 .bar{padding:23px 28px}
 .bar h2{gap:10px;font-size:18px;letter-spacing:-.5px}
-.bar svg{stroke:#4456e6;stroke-width:2.3;fill:none;stroke-linecap:round;width:23px;height:23px}
+.bar svg{stroke:#7057d6;stroke-width:2.3;fill:none;stroke-linecap:round;width:23px;height:23px}
 .bar small{font-size:12px;color:#67708c}
 .choices{display:flex;padding:0 26px;border-bottom:1px solid #e0e3ec;gap:25px}
 .choices button{padding:10px 3px 14px;border-bottom:2px solid transparent;font-size:14px;font-weight:700;color:#616981}
-.choices button:hover,.choices [aria-pressed=true]{color:#3749db}
+.choices button:hover,.choices [aria-pressed=true]{color:#6141c6}
 .choices [aria-pressed=true]{border-color:currentColor}
 code,pre{font-family:Plex,monospace;font-size:14px}
 pre{padding:26px 28px;white-space:pre-wrap;overflow-wrap:anywhere;color:#606b83;line-height:1.7;min-height:251px}
@@ -56,33 +62,35 @@ pre span{display:block;max-width:100%;margin-bottom:16px}
 #hint{padding:18px 28px;font-size:14px;background:#f4f6fc;color:#46516f;min-height:103px;display:flex;align-items:center;border-top:1px solid #e6eaf5}
 .block{max-width:740px;padding:80px 0}
 .block h2{font-size:32px;letter-spacing:-1px}
-.block p{color:#d1d8f6;margin:16px 0 24px}
-.docs{text-decoration:underline;text-underline-offset:4px;color:white}
-.copy{background:#0c133f;padding:16px 20px;gap:16px;border-radius:12px;overflow-wrap:anywhere}
-.copy button{font-size:14px;border:1px solid #ffffff42;border-radius:8px;padding:6px 12px}
-footer{padding:28px 0;border-top:1px solid #ffffff21;color:#d1d8f6;font-size:14px}
-@media(max-width:1000px){
-.layout{grid-template-columns:1fr 47%;gap:4%}
-.actions{gap:15px}
+.block p{color:#57575c;margin:16px 0 24px}
+.docs{text-decoration:underline;text-underline-offset:4px;color:#171719}
+.copy{background:#f5f5f8;padding:16px 20px;gap:16px;border-radius:12px;overflow-wrap:anywhere}
+.copy button{font-size:14px;border:1px solid #d8d8df;border-radius:8px;padding:6px 12px}
+footer{padding:28px 0;border-top:1px solid #e5e5ea;color:#57575c;font-size:14px}
+@media(max-width:760px){
+.hero{padding:14px 0 48px}
+header{height:54px;padding:6px 7px 6px 17px}
+nav{display:none}
+.brand{font-size:16px}
+.github{padding:9px 15px;font-size:13px}
+.intro{padding-top:44px}
+h1{font-size:clamp(29px,9vw,52px)}
+.intro p{font-size:16px;max-width:440px}
+.flow span{font-size:12px;padding:8px 10px}
+.flow .hub{font-size:18px}
 .choices{justify-content:space-between;gap:0}
-pre{font-size:13px;padding:22px}
-}
-@media(max-width:860px){
-.layout{display:block;max-width:550px;padding:48px 0 60px}
-.hero{background:radial-gradient(ellipse 100% 50% at 100% 74%,#494ad2,transparent),#182262}
-.hero:before{top:75%}
-#play{margin-top:52px}
-header{height:72px}
-nav{gap:17px}
-.github{border:0;padding:0;gap:5px}
-h1{font-size:clamp(31px,9.4vw,52px)}
-.intro p{font-size:16px;margin:18px 0 23px}
-ul{font-size:14px;margin-bottom:26px}
-.actions{gap:20px}
 .block{padding:52px 0}
 }
-@media(max-width:510px){
-.actions{flex-direction:column;align-items:flex-start;gap:16px}
+@media(max-width:530px){
+.actions{gap:10px;flex-direction:column}
+.options{left:50%;transform:translateX(-50%)}
+.demo,.button,summary{height:46px;font-size:13px}
+.demo{padding:0 18px}
+.flow span{padding:8px 9px;font-size:11px;gap:4px}
+.sources svg{display:none}
+.flow .hub{font-size:17px;padding:8px 17px}
+.flow{margin-top:36px}
+circle.node{stroke-width:3}
 .bar{padding:18px}
 .bar h2{font-size:16px;gap:4px}
 .bar small{font-size:11px}
