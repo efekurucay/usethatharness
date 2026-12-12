@@ -17,25 +17,21 @@ pub enum Action {
         name: String,
         executable: PathBuf,
         /// Reuse the process in this directory until idle for ten minutes.
-        #[cfg(unix)]
         #[arg(long)]
         session: bool,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// Register an HTTPS MCP endpoint. Resolve its bearer name on every call.
-    #[cfg(target_os = "macos")]
     AddHttp {
         name: String,
         url: String,
         #[arg(long)]
         vault_key: String,
     },
-    #[cfg(unix)]
     #[command(hide = true)]
     Worker { name: String },
     /// End a shared MCP session in the current folder.
-    #[cfg(unix)]
     Stop { name: String },
     /// Replace this server's tools only after successful discovery.
     Refresh { name: String },
@@ -81,13 +77,12 @@ async fn invoke(
 }
 
 async fn exchange(
-    _root: &Path,
+    root: &Path,
     argv: &[String],
     request: Option<CallToolRequestParams>,
 ) -> Result<Value> {
     let timeout = Duration::from_secs(if request.is_some() { 300 } else { 60 });
     let limit = "MCP timed out. Check side effects before retrying";
-    #[cfg(target_os = "macos")]
     if let [url, key] = argv
         && url.starts_with("https://")
     {
@@ -96,7 +91,7 @@ async fn exchange(
             streamable_http_client::StreamableHttpClientTransportConfig,
         };
         endpoint(url)?;
-        let token = crate::vault::bearer(_root, key)?;
+        let token = crate::vault::bearer(root, key)?;
         let http = reqwest::Client::builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
@@ -138,16 +133,13 @@ async fn exchange(
 }
 
 pub async fn handle(root: &Path, db: &mut Connection, action: Action) -> Result<Value> {
-    #[cfg(unix)]
     let persistent = matches!(&action, Action::Add { session: true, .. });
     let (name, argv, new) = match action {
-        #[cfg(unix)]
         Action::Worker { name } => {
             let argv = load(db, &name)?;
             ensure!(has_session(db, &name)?, "Session is disabled");
             return crate::session::serve(root, &name, &argv).await;
         }
-        #[cfg(unix)]
         Action::Stop { name } => return crate::session::stop(root, &name, &load(db, &name)?).await,
         Action::List => {
             let mut s=db.prepare("SELECT s.name,count(t.id) FROM mcp_servers s LEFT JOIN mcp_tools t ON t.server=s.name GROUP BY s.name ORDER BY s.name")?;
@@ -172,7 +164,6 @@ pub async fn handle(root: &Path, db: &mut Connection, action: Action) -> Result<
             let argv = load(db, &name)?;
             (name, argv, false)
         }
-        #[cfg(target_os = "macos")]
         Action::AddHttp {
             name,
             url,
@@ -226,7 +217,6 @@ pub async fn handle(root: &Path, db: &mut Connection, action: Action) -> Result<
             "INSERT INTO mcp_servers VALUES(?,?)",
             params![name, serde_json::to_string(&argv)?],
         )?;
-        #[cfg(unix)]
         if persistent {
             tx.execute("INSERT INTO mcp_sessions VALUES(?)", [&name])?;
         }
@@ -265,7 +255,6 @@ pub fn describe(db: &Connection, id: &str) -> Result<Value> {
     Ok(entry)
 }
 
-#[cfg(unix)]
 fn has_session(db: &Connection, name: &str) -> Result<bool> {
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM mcp_sessions WHERE server=?)",
@@ -284,7 +273,6 @@ pub async fn call(root: &Path, db: &Connection, id: &str, input: Value) -> Resul
         anyhow::bail!("Tool arguments must be a JSON object")
     };
     let req = CallToolRequestParams::new(name.to_string()).with_arguments(args);
-    #[cfg(unix)]
     {
         let server = entry["location"].as_str().unwrap();
         if has_session(db, server)? {

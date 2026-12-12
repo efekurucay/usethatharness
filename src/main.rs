@@ -4,9 +4,7 @@ mod knowledge;
 mod mcp;
 mod memory;
 mod output;
-#[cfg(unix)]
 mod session;
-#[cfg(target_os = "macos")]
 mod vault;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
@@ -37,8 +35,7 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Action {
-    /// Use named macOS Keychain entries scoped to a folder or globally.
-    #[cfg(target_os = "macos")]
+    /// Use named system credential entries scoped to a folder or globally.
     Vault(vault::Vault),
     /// Capture, search and recover temporary output.
     #[command(subcommand)]
@@ -222,7 +219,6 @@ fn main() -> Result<()> {
         .or_else(|| env::var_os("UTH_HOME").map(PathBuf::from))
         .or_else(|| env::home_dir().map(|home| home.join(".local/share/usethatharness")))
         .context("Set UTH_HOME to a private local directory")?;
-    #[cfg(target_os = "macos")]
     if let Action::Vault(args) = a.action {
         return vault::handle(&root, args);
     }
@@ -413,7 +409,6 @@ fn main() -> Result<()> {
             }
             std::process::exit(child.wait()?.code().unwrap_or(1))
         }
-        #[cfg(target_os = "macos")]
         Action::Vault(_) => unreachable!(),
         Action::Ui => return ui(&db),
         Action::Output(_) | Action::Memory(_) | Action::Serve(_) => unreachable!(),

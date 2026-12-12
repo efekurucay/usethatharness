@@ -1,8 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Subcommand};
-use security_framework::passwords::{
-    delete_generic_password, get_generic_password, set_generic_password,
-};
+use keyring::Entry;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
@@ -58,14 +56,14 @@ fn validate(key: &str) -> Result<()> {
 fn resolve(service: &str, scopes: &[String], key: &str) -> Result<(String, String)> {
     validate(key)?;
     for scope in scopes {
-        match get_generic_password(service, &account(scope, key)) {
+        match Entry::new(service, &account(scope, key))?.get_secret() {
             Ok(bytes) => {
                 let value = String::from_utf8(bytes)
                     .map_err(|_| anyhow::anyhow!("Invalid secret encoding"))?;
                 ensure!(!value.is_empty() && !value.contains('\0'), "Invalid secret");
                 return Ok((scope.clone(), value));
             }
-            Err(e) if e.code() == -25300 => continue, // errSecItemNotFound
+            Err(keyring::Error::NoEntry) => continue,
             Err(e) => return Err(e.into()),
         }
     }
@@ -125,14 +123,14 @@ pub fn handle(root: &Path, args: Vault) -> Result<()> {
                 !value.is_empty() && value.len() <= 16384 && !value.contains('\0'),
                 "Expected a nonempty value up to 16 KiB"
             );
-            set_generic_password(&service, &account(scope, &key), value.as_bytes())?;
+            Entry::new(&service, &account(scope, &key))?.set_secret(value.as_bytes())?;
             value.clear();
             json!({"set":key,"scope":scope})
         }
         Action::Which { key } => json!({"key":key,"scope":resolve(&service,&scopes,&key)?.0}),
         Action::Forget { key } => {
             validate(&key)?;
-            delete_generic_password(&service, &account(scope, &key))?;
+            Entry::new(&service, &account(scope, &key))?.delete_credential()?;
             json!({"forgot":key,"scope":scope})
         }
         Action::Run { keys, command } => {

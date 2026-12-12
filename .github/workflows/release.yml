@@ -1,0 +1,106 @@
+name: Build and release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+    branches: [main]
+    paths: ['src/**', 'tests/**', 'Cargo.*', '.github/workflows/release.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux-x64, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, platform: linux-arm64, arch: aarch64 }
+          - { runner: windows-2025, platform: windows-x64, arch: x86_64 }
+          - { runner: windows-11-arm, platform: windows-arm64, arch: aarch64 }
+          - { runner: macos-15, platform: macos-arm64, arch: aarch64 }
+          - { runner: macos-15-intel, platform: macos-x64, arch: x86_64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libdbus-1-dev libssl-dev gnome-keyring dbus-x11
+      - name: Set up native Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc -vV
+          rustc -vV | grep -F 'host: ${{ matrix.arch }}-'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release
+          key: cargo-${{ matrix.platform }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: cargo-${{ matrix.platform }}-${{ hashFiles('Cargo.lock') }}-
+      - run: cargo build --locked --release
+      - name: Test CLI and credential store
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            dbus-run-session -- bash -ec '
+              printf "%s" test | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+              cargo test --locked --release -- --include-ignored
+            '
+          else
+            cargo test --locked --release -- --include-ignored
+          fi
+      - name: Smoke test and package
+        run: |
+          mkdir packages
+          target/release/uth --version
+          target/release/uth --home "$RUNNER_TEMP/uth-check" doctor
+          case "$RUNNER_OS" in
+            Windows) pwsh -NoProfile -Command "Compress-Archive -Path target/release/uth.exe -DestinationPath packages/uth-${{ matrix.platform }}.zip" ;;
+            Linux) tar -czf packages/uth-${{ matrix.platform }}.tar.gz -C target/release uth ;;
+            macOS) cp target/release/uth packages/uth-${{ matrix.platform }} ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: packages/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: packages
+      - name: Publish verified packages
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          lipo -create uth-macos-arm64 uth-macos-x64 -output uth
+          chmod +x uth
+          codesign --force --sign - --identifier com.efekurucay.usethatharness uth
+          codesign --verify --all-architectures --strict uth
+          test "v$(./uth --version | awk '{print $2}')" = "$GITHUB_REF_NAME"
+          COPYFILE_DISABLE=1 tar -czf uth-macos-universal.tar.gz uth
+          shasum -a 256 *.tar.gz *.zip > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Use That Harness $GITHUB_REF_NAME" --generate-notes --notes "Extract the archive for your platform and put uth or uth.exe on PATH. Verify the download with SHA256SUMS. Windows binaries are unsigned. The universal macOS binary is ad hoc signed without Apple notarization. Linux packages target Ubuntu 24.04 with OpenSSL 3 and D-Bus." *.tar.gz *.zip SHA256SUMS

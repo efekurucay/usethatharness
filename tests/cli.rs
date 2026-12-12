@@ -455,12 +455,15 @@ fn output_roundtrip() {
     );
     let large = piped(&c, &["exec"], b"return 'z'.repeat(20000)");
     assert!(large["output_id"].is_string());
-    let f = fs::File::open(
-        c.0.join(".uth/outputs")
-            .join(large["output_id"].as_str().unwrap()),
-    )
-    .unwrap();
+    let f = fs::OpenOptions::new()
+        .write(true)
+        .open(
+            c.0.join(".uth/outputs")
+                .join(large["output_id"].as_str().unwrap()),
+        )
+        .unwrap();
     f.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+    drop(f);
     assert!(
         !c.cmd()
             .args(["output", "read", large["output_id"].as_str().unwrap()])
@@ -501,9 +504,8 @@ fn weak_matches_do_not_invent_a_specialist() {
     assert_eq!(c.call(&["search", "query"])[0]["id"], "web-perf");
 }
 
-#[cfg(target_os = "macos")]
 #[test]
-#[ignore = "Creates temporary entries in the local macOS login Keychain"]
+#[ignore = "Creates temporary system credential entries"]
 fn vault_scope_and_masking() {
     let c = Case::new("vault");
     fs::create_dir_all(c.0.join("sub/nested")).unwrap();
@@ -539,13 +541,9 @@ fn vault_scope_and_masking() {
                 "run",
                 "UTH_TEST_TOKEN",
                 "--",
-                "/bin/sh",
-                "-c",
-                r#"test "$UTH_TEST_TOKEN" = "$1" || exit 7
-        printf '%s' "$UTH_TEST_TOKEN"
-        printf '%s' "$UTH_TEST_TOKEN" >&2
-        exit 17"#,
-                "sh",
+                "node",
+                "-e",
+                "const s=process.env.UTH_TEST_TOKEN; if(s!==process.argv[1])process.exit(7); process.stdout.write(s);process.stderr.write(s);process.exitCode=17",
                 value,
             ])
             .output()
@@ -562,7 +560,7 @@ fn vault_scope_and_masking() {
     c.call(&["vault", "--global", "forget", "UTH_TEST_TOKEN"]);
     assert!(
         !c.cmd()
-            .args(["vault", "run", "UTH_TEST_TOKEN", "--", "/usr/bin/true"])
+            .args(["vault", "run", "UTH_TEST_TOKEN", "--", "node", "--version"])
             .output()
             .unwrap()
             .status
@@ -607,7 +605,6 @@ fn repeated_matches_survive_a_crowded_shortlist() {
 }
 
 #[test]
-#[cfg(unix)]
 fn shared_session_is_local_to_the_working_directory() {
     let c = Case::new("sc");
     let node = Command::new("node")
@@ -653,7 +650,6 @@ fn shared_session_is_local_to_the_working_directory() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
 fn remote_requires_https_and_a_local_vault_entry() {
     let c = Case::new("https");
     for url in [
@@ -683,7 +679,7 @@ fn compound_name_across_alternatives() {
     let c = Case::new("compound");
     c.skill("skills", "website speed");
     c.call(&["index", "skills"]);
-    c.call(&["add", "open", "/bin/echo", "open web app"]);
+    c.call(&["add", "open", env!("CARGO_BIN_EXE_uth"), "open web app"]);
     assert_eq!(
         c.call(&["search", "open web app|perf"])[0]["id"],
         "web-perf"

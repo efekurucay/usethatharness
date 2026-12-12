@@ -1,10 +1,11 @@
 [package]
 name = "usethatharness"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 
 [dependencies]
+rpassword = "7.5"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 rusqlite = { version = "0.32.1", features = ["bundled"] }
@@ -29,5 +30,10 @@ path = "src/main.rs"
 strip = "symbols"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-rpassword = "7.5"
-security-framework = "3.7"
+keyring = { version = "3.6.3", features = ["apple-native"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-openssl"] }
