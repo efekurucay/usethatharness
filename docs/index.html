@@ -5,18 +5,15 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Use That Harness — One local CLI for your coding agents</title>
 <meta name="description" content="Give your coding agents a shared local catalog. Find skills, call MCP tools and search project docs on demand with uth.">
-<meta name="theme-color" content="#020321">
+<meta name="theme-color" content="#161f58">
 <link rel="canonical" href="https://efekurucay.com/usethatharness/">
 <meta property="og:url" content="https://efekurucay.com/usethatharness/">
 <meta property="og:title" content="Use That Harness">
 <meta property="og:type" content="website">
 <meta property="og:description" content="One local CLI for your coding agents. Discover skills, tools and project docs when you need them.">
-<meta property="og:image" content="https://efekurucay.com/usethatharness/portal.webp">
-<meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="mark.svg">
-<link rel="preload" href="portal.webp" as="image">
-<link rel="stylesheet" href="style.css?h=6c41883d0e">
-<script src="site.js?h=8593ddb38b" defer></script>
+<link rel="icon" href="mark.svg?h=770863fede">
+<link rel="stylesheet" href="style.css?h=cbb2db4f23">
+<script src="site.js?h=77f6543f6f" defer></script>
 </head>
 <body>
 <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
@@ -25,17 +22,18 @@
 </svg>
 <main>
 <section class="hero" id="top">
-<div class="landscape" aria-hidden="true"><img src="portal.webp" alt="" width="1935" height="812" fetchpriority="high"><div class="aura"></div></div>
-<canvas aria-hidden="true"></canvas>
 <header class="wrap">
-<a class="brand" href="#top"><img src="mark.svg" width="39" height="39" alt="">usethatharness</a>
-<nav><a href="#play">Playground</a><a href="#install">Install</a><a href="https://github.com/efekurucay/usethatharness#readme">Docs ↗</a></nav>
-<a class="github" href="https://github.com/efekurucay/usethatharness"><svg><use href="#git"/></svg>GitHub<svg class="up"><use href="#arrow"/></svg></a>
+<a class="brand" href="#top"><img src="mark.svg?h=770863fede" width="31" height="31" alt="">uth</a>
+<nav><a href="#install">Install</a><a href="https://github.com/efekurucay/usethatharness#readme">Docs</a>
+<a class="github" href="https://github.com/efekurucay/usethatharness"><svg><use href="#git"/></svg>GitHub</a></nav>
 </header>
-<div class="intro wrap">
-<div class="kicker"><i></i> Local CLI for coding agents</div>
-<h1>Use That<br><em>Harness</em></h1>
-<p>Share skills, MCP tools and project docs across agents. Each agent looks up what it needs as it works.</p>
+<div class="layout wrap">
+<div class="intro">
+<h1>Use That Harness</h1>
+<p>Give your coding agents one local catalog of skills, MCP tools and project docs. Each agent loads only what it needs for the task.</p>
+<ul><li>Works with Claude Code, Codex and OpenCode</li>
+<li>Runs locally without an account</li>
+<li>Stores secrets in your system keychain</li></ul>
 <div class="actions">
 <div class="download">
 <a class="button" href="https://github.com/efekurucay/usethatharness/releases/latest">
@@ -52,37 +50,30 @@
 <a href="https://github.com/efekurucay/usethatharness/releases/latest">Release notes ↗</a>
 <a href="https://github.com/efekurucay/usethatharness/releases/latest/download/SHA256SUMS">Checksums ↓</a>
 </div></details></div>
-<a class="demo" href="#play">How it works <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+<a class="demo" href="#install">Setup guide <svg aria-hidden="true"><use href="#arrow"/></svg></a>
 </div>
 </div>
-<div class="foot wrap"><a href="#play"><span>↓</span> Playground</a><button id="motion" aria-label="Pause animation"><span>Ⅱ</span> Motion on</button></div>
-</section>
-<div class="clients"><div class="wrap"><small>Works with</small><strong>Claude Code</strong><i>✦</i><strong>Codex</strong><i>✦</i><strong>OpenCode</strong><i>✦</i><strong>Pi</strong><i>✦</i><strong>Any shell</strong></div></div>
-<section class="wrap block" id="play">
-<div class="kicker"><i></i> Playground</div>
-<h2>Try <em>uth</em> in the terminal</h2>
-<p>Choose an example to see the command and its output.</p>
-<div class="lab">
+<section id="play" aria-label="Command playground">
+<div class="bar"><h2><svg viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9-1h7"/></svg>Playground</h2><small>Simulated session</small></div>
 <div class="choices">
-<button data-task="skill" aria-pressed="true">Find a skill</button>
-<button data-task="tool" aria-pressed="false">Call an MCP tool</button>
-<button data-task="wiki" aria-pressed="false">Search a wiki</button>
-<button data-task="vault" aria-pressed="false">Resolve a secret</button>
+<button data-task="skill" aria-pressed="true">Skills</button>
+<button data-task="tool" aria-pressed="false">MCP tools</button>
+<button data-task="wiki" aria-pressed="false">Wiki</button>
+<button data-task="vault" aria-pressed="false">Vault</button>
 </div>
-<div class="terminal"><div class="bar"><span>❯_ &nbsp; uth</span><small>Simulated session</small></div>
 <pre aria-live="polite" id="screen"><b>$ uth search 'site speed|lighthouse'</b>
   web-perf  ·  skill</pre>
-<div id="hint">Search short descriptions, then open the matching instructions.</div></div>
+<div id="hint">Search short descriptions, then open the matching instructions.</div>
+</section>
 </div>
 </section>
 <section id="install"><div class="wrap block">
-<img src="mark.svg" width="54" height="54" alt="">
-<h2>Install <em>uth</em></h2>
+<h2>Install uth</h2>
 <p>Extract the <a class="docs" href="https://github.com/efekurucay/usethatharness/releases/latest">package for your system</a> and put <code>uth</code> or <code>uth.exe</code> on your PATH. Prefer building from source? Use Git and a recent Rust toolchain.</p>
 <div class="copy"><code>cargo install --git https://github.com/efekurucay/usethatharness --locked</code><button aria-live="polite">Copy</button></div>
 <p class="note">Run <code>uth index ~/.agents/skills</code> with your own skills directory, then <code>uth ui</code> to browse. See the <a class="docs" href="https://github.com/efekurucay/usethatharness#downloads">platform notes</a> for signing and dependencies.</p>
 <a class="docs" href="https://github.com/efekurucay/usethatharness#start">Read the setup guide ↗</a>
 </div></section>
 </main>
-<footer class="wrap"><a class="brand" href="#top"><img src="mark.svg" width="32" height="32" alt="">usethatharness</a><a href="https://efekurucay.com/">By Efe Kuruçay ↗</a></footer>
+<footer class="wrap"><a href="#top">Use That Harness ↑</a><a href="https://efekurucay.com/">By Efe Kuruçay ↗</a></footer>
 </body></html>
