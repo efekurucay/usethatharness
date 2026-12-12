@@ -1,12 +1,24 @@
 # Use That Harness · uth
 
-[Website and interactive demo](https://efekurucay.com/usethatharness/) · [Setup](#start) · [MCP tools](#mcp-tools) · [Vault](#vault-on-macos)
+[Website and interactive demo](https://efekurucay.com/usethatharness/) · [Setup](#start) · [MCP tools](#mcp-tools) · [Vault](#vault)
 
-A local discovery CLI for agents and a read-only terminal search playground. The CLI requires no account, background process or automatic memory. The optional REST service listens on loopback. Stateful stdio sessions use private Unix sockets on demand. The Rust binary embeds SQLite FTS5. Node is required only for the optional JavaScript execution and benchmark commands.
+A local discovery CLI for agents and a read-only terminal search playground. The CLI requires no account, background process or automatic memory. The optional REST service listens on loopback. Stateful stdio sessions use private Unix sockets or Windows named pipes on demand. The Rust binary embeds SQLite FTS5. Node is required only for the optional JavaScript execution and benchmark commands.
+
+## Downloads
+
+Get a package and `SHA256SUMS` from the [latest release](https://github.com/efekurucay/usethatharness/releases/latest). Verify the archive before extracting it. On macOS use `shasum -a 256 ARCHIVE`, on Linux use `sha256sum ARCHIVE`, and in PowerShell use `Get-FileHash ARCHIVE -Algorithm SHA256`. Compare the result with the matching checksum. Put the executable in a personal directory on PATH, then run `uth --version` and `uth doctor`.
+
+| System | Package | Notes |
+|---|---|---|
+| macOS Apple silicon and Intel | `uth-macos-universal.tar.gz` | Ad hoc signed without Apple notarization. macOS may block downloads. |
+| Windows x64 or ARM64 | `uth-windows-x64.zip` or `uth-windows-arm64.zip` | Unsigned. Extract `uth.exe`. |
+| Linux x64 or ARM64 | `uth-linux-x64.tar.gz` or `uth-linux-arm64.tar.gz` | Built on Ubuntu 24.04 with glibc, OpenSSL 3 and D-Bus. |
+
+GitHub Actions builds and tests each target on a native runner. Pushing a version tag matching the Cargo package version publishes the packages only after the entire matrix succeeds.
 
 ## Start
 
-Install from GitHub using a recent stable Rust toolchain. Run the index command with an existing directory of trusted skills.
+To build from GitHub, use a recent stable Rust toolchain. On Ubuntu, install `build-essential pkg-config libssl-dev libdbus-1-dev`. Windows builds require the Visual Studio C++ build tools and Windows SDK. Run the index command with an existing directory of trusted skills.
 
 ```sh
 cargo install --git https://github.com/efekurucay/usethatharness --locked
@@ -30,7 +42,7 @@ The playground accepts queries, `/list`, `/skills`, `/commands`, `/mcp`, `/next`
 
 ## Local install and checks
 
-Build with the locked command above. To install or update, run the commands below. The alias is optional. To uninstall the CLI, remove only these two binary paths. The catalog, notes, indexes and Keychain entries are separate. Use vault forget before uninstall to remove unwanted entries.
+Build with the locked command above. To install or update on macOS or Linux, run the commands below. The alias is optional. To uninstall the CLI, remove only these two binary paths. The catalog, notes, indexes and credential store entries are separate. Use vault forget before uninstall to remove unwanted entries.
 
 ```sh
 mkdir -p "$HOME/.local/bin"
@@ -42,7 +54,9 @@ ln -sf uth "$HOME/.local/bin/usethatharness"
 
 Doctor checks SQLite, catalog file paths and registered MCP executable paths. Inspect the JSON ok flag. It does not start servers or validate credentials.
 
-## Vault on macOS
+## Vault
+
+Vault uses macOS Keychain, Windows Credential Manager or Linux Secret Service. Linux needs a session bus and an unlocked Secret Service provider such as GNOME Keyring. Catalog search and ordinary stdio tools do not need a running credential store. Keep the UTH home private to your user account, especially on Windows where files inherit directory permissions. Platform credential size limits apply.
 
 In a private terminal, enter the value at the hidden prompt. Share only the name with an agent. Keep values out of chat, arguments, shell history, skill files and logs. A trusted pipe can supply one value with `set NAME --stdin`. A final newline is trimmed.
 
@@ -55,11 +69,11 @@ uth vault --folder . forget SERVICE_KEY
 uth vault --global forget SERVICE_KEY
 ```
 
-The key name is the environment variable name. Run accepts multiple names before the separator. Each resolves independently from the canonical current folder through all ancestors, including across Git boundaries, then global. Only a missing item permits fallback. Writes and deletion target the exact folder. The global flag skips folders. The folder flag selects a lookup base without changing the working directory. The canonical UTH home identifies the Keychain namespace. Changing paths changes lookup. macOS may request Keychain authorization after a binary update.
+The key name is the environment variable name. Run accepts multiple names before the separator. Each resolves independently from the canonical current folder through all ancestors, including across Git boundaries, then global. Only a missing item permits fallback. Writes and deletion target the exact folder. The global flag skips folders. The folder flag selects a lookup base without changing the working directory. The canonical UTH home identifies the credential namespace. Changing paths changes lookup. macOS may request Keychain authorization after a binary update.
 
 Only use trusted commands and projects. The child inherits the existing environment with selected names overridden. It and its descendants can access these values. UTH masks literal matches on each output stream independently. Encodings, partial values, files, downstream logs and network traffic can still expose secrets. Avoid wrappers that store unfiltered child output. The wrapper pipes output, so use it for noninteractive jobs. No automatic dotenv loading or REST access to vault operations.
 
-Run the isolated Keychain check with `cargo test --release --locked vault_scope_and_masking -- --ignored`. It creates and deletes synthetic login Keychain entries.
+Run the isolated credential store check with `cargo test --release --locked vault_scope_and_masking -- --ignored`. It creates and deletes synthetic entries in the system credential store.
 
 ## Agent usage
 
@@ -117,11 +131,11 @@ Add and refresh initialize the server and follow tool pagination. A failed refre
 
 ### Shared stdio sessions
 
-Calls start a fresh process by default. On Unix, register with `uth mcp add --session NAME /absolute/path/to/server` for tools that depend on earlier calls. An on-demand worker reuses one process per UTH home, server command, name and exact working directory. Requests are serialized. The process keeps the first caller’s environment and session state, shared by local agents using that scope. Use separate UTH homes for independent sessions. Avoid passing transient credentials to a persistent child. Stop with `uth mcp stop NAME` from the same directory before changing a profile, removing a server or updating a binary. The worker exits after ten idle minutes. A folder change or restart starts a separate session.
+Calls start a fresh process by default. Register with `uth mcp add --session NAME /absolute/path/to/server` for tools that depend on earlier calls. An on-demand worker reuses one process per UTH home, server command, name and exact working directory. Requests are serialized. The process keeps the first caller’s environment and session state, shared by local agents using that scope. Use separate UTH homes for independent sessions. Avoid passing transient credentials to a persistent child. Stop with `uth mcp stop NAME` from the same directory before changing a profile, removing a server or updating a binary. The worker exits after ten idle minutes. A folder change or restart starts a separate session.
 
 ### HTTPS MCP and project credentials
 
-On macOS, set a token interactively in each relevant folder and register an endpoint once. Use only a trusted endpoint and a private catalog. For [RevenueCat](https://www.revenuecat.com/docs/tools/mcp/setup), use a project API v2 secret key with the required permissions.
+Set a token interactively in each relevant folder and register an endpoint once. Use only a trusted endpoint and a private catalog. For [RevenueCat](https://www.revenuecat.com/docs/tools/mcp/setup), use a project API v2 secret key with the required permissions.
 
 ```sh
 uth vault set REVENUECAT_API_KEY

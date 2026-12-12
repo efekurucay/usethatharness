@@ -15,8 +15,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="mark.svg">
 <link rel="preload" href="portal.webp" as="image">
-<link rel="stylesheet" href="style.css?h=2b0b8d953a">
-<script src="site.js?h=f8cc0dc9e5" defer></script>
+<link rel="stylesheet" href="style.css?h=6c41883d0e">
+<script src="site.js?h=8593ddb38b" defer></script>
 </head>
 <body>
 <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
@@ -38,13 +38,19 @@
 <p>Share skills, MCP tools and project docs across agents. Each agent looks up what it needs as it works.</p>
 <div class="actions">
 <div class="download">
-<a class="button" href="https://github.com/efekurucay/usethatharness/releases/latest/download/uth-macos-universal.tar.gz">
-<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M17.1 12.6c0-2.1 1.1-3.7 2.9-4.7-1.1-1.6-2.8-2.4-4.7-2.4-1.8 0-3 1-4 1-.9 0-2.3-1-3.9-.9C4.2 5.7 2 8.8 2 12.1c0 2.2.8 4.6 1.9 6.6 1 1.7 2.4 4.2 4.2 4.2 1.6 0 2.1-1 4.1-1 1.9 0 2.4 1 4 1 1.9 0 3.2-2.3 4.1-4 .5-.9.7-1.5 1-2.2-2.5-.9-4.2-2.4-4.2-4.1ZM15.7 3.5c.9-1.1 1.4-2.3 1.3-3.5-1.3.1-2.7.8-3.6 1.8-.9 1-1.4 2.3-1.3 3.5 1.4.1 2.6-.6 3.6-1.8Z"/></svg>Download for macOS</a>
+<a class="button" href="https://github.com/efekurucay/usethatharness/releases/latest">
+<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v13m-6-6 6 6 6-6M4 16v5h16v-5"/></svg><span>Downloads</span></a>
+<template id="mac-icon"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M17.1 12.6c0-2.1 1.1-3.7 2.9-4.7-1.1-1.6-2.8-2.4-4.7-2.4-1.8 0-3 1-4 1-.9 0-2.3-1-3.9-.9C4.2 5.7 2 8.8 2 12.1c0 2.2.8 4.6 1.9 6.6 1 1.7 2.4 4.2 4.2 4.2 1.6 0 2.1-1 4.1-1 1.9 0 2.4 1 4 1 1.9 0 3.2-2.3 4.1-4 .5-.9.7-1.5 1-2.2-2.5-.9-4.2-2.4-4.2-4.1ZM15.7 3.5c.9-1.1 1.4-2.3 1.3-3.5-1.3.1-2.7.8-3.6 1.8-.9 1-1.4 2.3-1.3 3.5 1.4.1 2.6-.6 3.6-1.8Z"/></svg></template>
+<template id="win-icon"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M1 3.5 10 2.3v9H1zm10.4-1.4L23 .5v10.8H11.4zM1 12.7h9v9L1 20.5zm10.4 0H23v10.8l-11.6-1.6z"/></svg></template>
 <details><summary aria-label="More install options"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7" fill="none" stroke="currentColor" stroke-width="2.2"/></svg></summary>
 <div class="options">
-<a href="https://github.com/efekurucay/usethatharness/releases/latest">Release notes ↗<small>Apple silicon + Intel</small></a>
-<a href="#install">Install from source</a>
-<a href="https://github.com/efekurucay/usethatharness/releases/latest/download/SHA256SUMS">Download checksums ↓</a>
+<a data-os="macos" href="https://github.com/efekurucay/usethatharness/releases/latest/download/uth-macos-universal.tar.gz">macOS <small>Universal</small></a>
+<a data-os="windows-x64" href="https://github.com/efekurucay/usethatharness/releases/latest/download/uth-windows-x64.zip">Windows <small>x64</small></a>
+<a data-os="windows-arm64" href="https://github.com/efekurucay/usethatharness/releases/latest/download/uth-windows-arm64.zip">Windows <small>ARM64</small></a>
+<a data-os="linux-x64" href="https://github.com/efekurucay/usethatharness/releases/latest/download/uth-linux-x64.tar.gz">Linux <small>x64</small></a>
+<a data-os="linux-arm64" href="https://github.com/efekurucay/usethatharness/releases/latest/download/uth-linux-arm64.tar.gz">Linux <small>ARM64</small></a>
+<a href="https://github.com/efekurucay/usethatharness/releases/latest">Release notes ↗</a>
+<a href="https://github.com/efekurucay/usethatharness/releases/latest/download/SHA256SUMS">Checksums ↓</a>
 </div></details></div>
 <a class="demo" href="#play">How it works <svg aria-hidden="true"><use href="#arrow"/></svg></a>
 </div>
@@ -72,9 +78,9 @@
 <section id="install"><div class="wrap block">
 <img src="mark.svg" width="54" height="54" alt="">
 <h2>Install <em>uth</em></h2>
-<p>On macOS, unpack the <a class="docs" href="https://github.com/efekurucay/usethatharness/releases/latest">universal download</a> and place <code>uth</code> on your PATH. The binary is ad hoc signed and not notarized by Apple. To build from source, use Git and a recent Rust toolchain.</p>
+<p>Extract the <a class="docs" href="https://github.com/efekurucay/usethatharness/releases/latest">package for your system</a> and put <code>uth</code> or <code>uth.exe</code> on your PATH. Prefer building from source? Use Git and a recent Rust toolchain.</p>
 <div class="copy"><code>cargo install --git https://github.com/efekurucay/usethatharness --locked</code><button aria-live="polite">Copy</button></div>
-<p class="note">Run <code>uth index ~/.agents/skills</code> with your own skills directory, then <code>uth ui</code> to browse. Vault uses macOS Keychain. JavaScript execution requires Node.js.</p>
+<p class="note">Run <code>uth index ~/.agents/skills</code> with your own skills directory, then <code>uth ui</code> to browse. See the <a class="docs" href="https://github.com/efekurucay/usethatharness#downloads">platform notes</a> for signing and dependencies.</p>
 <a class="docs" href="https://github.com/efekurucay/usethatharness#start">Read the setup guide ↗</a>
 </div></section>
 </main>

@@ -45,10 +45,12 @@ summary{display:grid;place-items:center;cursor:pointer;width:47px;list-style:non
 summary::-webkit-details-marker{display:none}
 details[open] summary svg{rotate:180deg}
 .button:hover,summary:hover{background:#ffe8b6;color:#0e1124}
-.options{position:absolute;top:calc(100% + 8px);left:0;width:100%;background:#101731;color:var(--paper);text-align:left;border:1px solid #ffffff38;border-radius:10px;padding:6px;box-shadow:0 12px 28px #0006;z-index:2}
-.options a{display:block;padding:10px;border-radius:6px;font-size:13px}
+.options{position:absolute;top:calc(100% + 8px);left:0;width:max(100%,210px);background:#101731;color:var(--paper);text-align:left;border:1px solid #ffffff38;border-radius:10px;padding:6px;box-shadow:0 12px 28px #0006;z-index:2}
+.options.above{top:auto;bottom:calc(100% + 8px)}
+.options a{display:flex;align-items:center;justify-content:space-between;padding:9px 10px;border-radius:6px;font-size:13px}
+.options a:nth-child(6){border-top:1px solid var(--line)}
 .options a:hover{background:#ffffff10}
-.options small{display:block;letter-spacing:.02em;font-size:10px;margin-top:4px}
+.options small{display:block;letter-spacing:.02em;font-size:10px}
 .demo{gap:5px;text-shadow:0 1px 6px #020223}
 .demo svg{rotate:45deg;width:17px}
 .foot{padding:20px 0 34px;font-size:11px;color:#cbd4e3}

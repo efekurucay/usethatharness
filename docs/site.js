@@ -21,7 +21,7 @@ const examples = {
     "$ cd projects/store","$ uth vault which SERVICE_KEY",
     "  scope → /home/me/projects/store",
     "$ uth vault run SERVICE_KEY -- npm run sync","  Sync complete.",
-    "On macOS, Keychain resolves the nearest folder entry, then falls back to global. The trusted command receives the value."
+    "Vault checks the current folder, its ancestors and then the global store. The trusted command receives the value."
   ]
 }
 const motion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -139,3 +139,37 @@ document.addEventListener('keydown', event => {
 options.addEventListener('focusout', event => {
   if (event.relatedTarget && !options.contains(event.relatedTarget)) options.open = false
 })
+
+options.addEventListener('toggle', () => {
+  if (!options.open) return
+  const menu = $('.options')
+  const button = options.getBoundingClientRect()
+  const bottom = Math.min(innerHeight,hero.getBoundingClientRect().bottom)
+  menu.classList.toggle('above', button.bottom + menu.offsetHeight + 10 > bottom && button.top > menu.offsetHeight + 10)
+})
+
+async function selectDownload() {
+  const ua = navigator.userAgent
+  if (/Android|iPad|iPhone|CrOS/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1)) return
+  const os = /Windows/.test(ua) ? 'windows' : /Macintosh/.test(ua) ? 'macos' : /Linux/.test(ua) ? 'linux' : null
+  if (!os) return
+  let id = os
+  let label = 'macOS'
+  if (os !== 'macos') {
+    let arm = /arm64|aarch64/i.test(ua)
+    try {
+      const hints = await navigator.userAgentData?.getHighEntropyValues(['architecture','bitness'])
+      if (hints?.bitness === '32') return
+      if (hints?.architecture) arm = hints.architecture === 'arm'
+    } catch { /* Some browsers restrict client hints. */ }
+    if (!arm && !/x86_64|x64|Win64|amd64/i.test(ua)) return
+    id += arm ? '-arm64' : '-x64'
+    label = (os === 'windows' ? 'Windows' : 'Linux') + (arm ? ' ARM64' : ' x64')
+  }
+  const button = $('.download .button')
+  button.href = document.querySelector('[data-os="'+id+'"]').href
+  button.querySelector('span').textContent = 'Download for ' + label
+  const icon = os === 'macos' ? $('#mac-icon') : os === 'windows' ? $('#win-icon') : null
+  if (icon) button.querySelector('svg').replaceWith(icon.content.cloneNode(true))
+}
+selectDownload()
