@@ -44,6 +44,17 @@ impl Case {
 }
 impl Drop for Case {
     fn drop(&mut self) {
+        // Windows holds the working directory until the stopped worker exits.
+        #[cfg(windows)]
+        for _ in 0..100 {
+            match fs::remove_dir_all(&self.0) {
+                Ok(()) => return,
+                Err(e) if e.raw_os_error() == Some(32) => {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Err(e) => panic!("Failed to remove {:?}: {e}", self.0),
+            }
+        }
         fs::remove_dir_all(&self.0).unwrap()
     }
 }
