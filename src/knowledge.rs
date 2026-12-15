@@ -118,6 +118,16 @@ fn build(db: &mut Connection, roots: Vec<PathBuf>, scope: &Path) -> Result<Value
     Ok(json!({"scope":scope,"files":files.len(),"passages":count}))
 }
 
+pub fn index_here(base: &Path, roots: Vec<PathBuf>) -> Result<Value> {
+    handle(
+        base,
+        Docs {
+            folder: ".".into(),
+            action: Action::Index { roots },
+        },
+    )
+}
+
 pub fn handle(base: &Path, args: Docs) -> Result<Value> {
     let dir = args.folder.canonicalize()?;
     ensure!(dir.is_dir(), "Expected a directory");

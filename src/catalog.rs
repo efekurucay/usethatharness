@@ -75,17 +75,19 @@ fn scan(dir: &Path, rows: &mut Vec<(String, String, String)>) -> Result<()> {
     Ok(())
 }
 
-pub fn index(db: &mut Connection, roots: &[std::path::PathBuf]) -> Result<Value> {
+pub fn index(db: &mut Connection, roots: &[std::path::PathBuf], replace: bool) -> Result<Value> {
     let mut rows = vec![];
     for root in roots {
         scan(root, &mut rows).with_context(|| root.display().to_string())?;
     }
     ensure!(
-        !rows.is_empty(),
+        !replace || !rows.is_empty(),
         "No skill descriptions found, index unchanged"
     );
     let tx = db.transaction()?;
-    tx.execute("DELETE FROM items WHERE kind='skill'", [])?;
+    if replace {
+        tx.execute("DELETE FROM items WHERE kind='skill'", [])?;
+    }
     let mut duplicates = vec![];
     for (id, desc, location) in rows {
         if !insert(&tx, &id, &desc, "skill", &location)? {
@@ -317,4 +319,29 @@ pub fn preview(db: &Connection, query: &str, limit: usize) -> Result<Value> {
         );
     }
     Ok(Value::Array(entries))
+}
+
+pub fn doctor(db: &Connection) -> Result<Value> {
+    let rows = list(db)?;
+    let mut missing = vec![];
+    let mut counts = std::collections::BTreeMap::new();
+    for row in &rows {
+        let kind = row["kind"].as_str().unwrap();
+        *counts.entry(kind).or_insert(0) += 1;
+        if kind != "mcp" && !Path::new(row["location"].as_str().unwrap()).is_file() {
+            missing.push(row["id"].clone());
+        }
+    }
+    let mut stmt = db.prepare("SELECT name,json_extract(argv,'$[0]') FROM mcp_servers")?;
+    let mut servers = stmt.query([])?;
+    while let Some(server) = servers.next()? {
+        let executable = server.get::<_, String>(1)?;
+        if !executable.starts_with("https://") && !Path::new(&executable).is_file() {
+            missing.push(json!(server.get::<_, String>(0)?));
+        }
+    }
+    let check: String = db.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+    Ok(
+        json!({"ok":check=="ok" && missing.is_empty(),"catalog":check,"counts":counts,"missing":missing}),
+    )
 }

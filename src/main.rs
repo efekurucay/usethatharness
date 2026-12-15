@@ -5,6 +5,7 @@ mod mcp;
 mod memory;
 mod output;
 mod session;
+mod setup;
 mod vault;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
@@ -35,6 +36,8 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Discover local skills and optionally configure agents and project docs.
+    Setup(setup::Args),
     /// Use named system credential entries scoped to a folder or globally.
     Vault(vault::Vault),
     /// Capture, search and recover temporary output.
@@ -241,31 +244,9 @@ fn main() -> Result<()> {
     let mut db = catalog::open(&root)?;
     let v = match a.action {
         Action::Docs(args) => knowledge::handle(&root, args)?,
-        Action::Index { roots } => catalog::index(&mut db, &roots)?,
-        Action::Doctor => {
-            let rows = catalog::list(&db)?;
-            let mut missing = vec![];
-            let mut counts = std::collections::BTreeMap::new();
-            for row in &rows {
-                let kind = row["kind"].as_str().unwrap();
-                *counts.entry(kind).or_insert(0) += 1;
-                if kind != "mcp"
-                    && !std::path::Path::new(row["location"].as_str().unwrap()).is_file()
-                {
-                    missing.push(row["id"].clone());
-                }
-            }
-            let mut stmt = db.prepare("SELECT name,json_extract(argv,'$[0]') FROM mcp_servers")?;
-            let mut servers = stmt.query([])?;
-            while let Some(server) = servers.next()? {
-                let executable = server.get::<_, String>(1)?;
-                if !executable.starts_with("https://") && !PathBuf::from(executable).is_file() {
-                    missing.push(json!(server.get::<_, String>(0)?));
-                }
-            }
-            let check: String = db.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
-            json!({"ok":check=="ok" && missing.is_empty(),"catalog":check,"counts":counts,"missing":missing})
-        }
+        Action::Index { roots } => catalog::index(&mut db, &roots, true)?,
+        Action::Setup(args) => return setup::run(&root, &mut db, args, a.json),
+        Action::Doctor => catalog::doctor(&db)?,
         Action::List => Value::Array(catalog::list(&db)?),
         Action::Mcp(action) => runtime()?.block_on(mcp::handle(&root, &mut db, action))?,
         Action::Call { id, input } => {

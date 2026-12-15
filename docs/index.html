@@ -78,11 +78,12 @@
 <div id="hint">Search short descriptions, then open the matching instructions.</div>
 </section>
 <section id="install"><div class="wrap block">
-<h2>Install uth</h2>
-<p>Extract the <a class="docs" href="https://github.com/efekurucay/usethatharness/releases/latest">package for your system</a> and put <code>uth</code> or <code>uth.exe</code> on your PATH. Prefer building from source? Use Git and a recent Rust toolchain.</p>
-<div class="copy"><code>cargo install --git https://github.com/efekurucay/usethatharness --locked</code><button aria-live="polite">Copy</button></div>
-<p class="note">Run <code>uth index ~/.agents/skills</code> with your own skills directory, then <code>uth ui</code> to browse. See the <a class="docs" href="https://github.com/efekurucay/usethatharness#downloads">platform notes</a> for signing and dependencies.</p>
-<a class="docs" href="https://github.com/efekurucay/usethatharness#start">Read the setup guide ↗</a>
+<h2>Quick start</h2>
+<p>Extract the <a class="docs" href="https://github.com/efekurucay/usethatharness/releases/latest">latest package</a>. On Windows, add the folder containing <code>uth.exe</code> to your user Path and reopen PowerShell. On macOS or Linux, put <code>uth</code> on your PATH.</p>
+<div class="copy"><code>uth setup</code><button aria-live="polite">Copy</button></div>
+<p>Setup finds local skills and checks your catalog. Browse with <code>uth ui</code>. To add instructions for your agent, run <code>uth setup --codex</code> or <code>uth setup --claude</code>.</p>
+<p>From a project with a wiki, run <code>uth setup --docs ./wiki</code>. On another computer, bring your skill files and reconnect the tools you use.</p>
+<a class="docs" href="https://github.com/efekurucay/usethatharness#quick-start">Read the setup guide ↗</a>
 </div></section>
 </main>
 <footer class="wrap"><a href="#top">Use That Harness ↑</a><a href="https://efekurucay.com/">efekurucay ↗</a></footer>
