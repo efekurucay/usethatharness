@@ -1,12 +1,12 @@
 # Use That Harness · uth
 
-[Website and interactive demo](https://efekurucay.com/usethatharness/) · [Setup](#start) · [MCP tools](#mcp-tools) · [Vault](#vault)
+[Website and interactive demo](https://efekurucay.com/usethatharness/) · [Quick start](#quick-start) · [MCP tools](#mcp-tools) · [Vault](#vault)
 
 A local discovery CLI for agents and a read-only terminal search playground. The CLI requires no account, background process or automatic memory. The optional REST service listens on loopback. Stateful stdio sessions use private Unix sockets or Windows named pipes on demand. The Rust binary embeds SQLite FTS5. Node is required only for the optional JavaScript execution and benchmark commands.
 
 ## Downloads
 
-Get a package and `SHA256SUMS` from the [latest release](https://github.com/efekurucay/usethatharness/releases/latest). Verify the archive before extracting it. On macOS use `shasum -a 256 ARCHIVE`, on Linux use `sha256sum ARCHIVE`, and in PowerShell use `Get-FileHash ARCHIVE -Algorithm SHA256`. Compare the result with the matching checksum. Put the executable in a personal directory on PATH, then run `uth --version` and `uth doctor`.
+Get a package and `SHA256SUMS` from the [latest release](https://github.com/efekurucay/usethatharness/releases/latest). Verify the archive before extracting it. On macOS use `shasum -a 256 ARCHIVE`, on Linux use `sha256sum ARCHIVE`, and in PowerShell use `Get-FileHash ARCHIVE -Algorithm SHA256`. Compare the result with the matching checksum.
 
 | System | Package | Notes |
 |---|---|---|
@@ -16,14 +16,51 @@ Get a package and `SHA256SUMS` from the [latest release](https://github.com/efek
 
 GitHub Actions builds and tests each target on a native runner. Pushing a version tag matching the Cargo package version publishes the packages only after the entire matrix succeeds.
 
-## Start
+## Quick start
 
-To build from GitHub, use a recent stable Rust toolchain. On Ubuntu, install `build-essential pkg-config libssl-dev libdbus-1-dev`. Windows builds require the Visual Studio C++ build tools and Windows SDK. Run the index command with an existing directory of trusted skills.
+**Windows** — Extract `uth.exe` into a permanent folder such as `%USERPROFILE%\bin`. Open **Edit environment variables for your account**, select **Path → Edit → New**, and add the folder containing the executable. Open a fresh PowerShell window. You can also run `.\uth.exe setup` from that folder before adding it to Path.
+
+**macOS and Linux** — Place `uth` in a directory on your PATH, such as `~/.local/bin`, and make it executable with `chmod +x ~/.local/bin/uth`.
+
+### First run
+
+```sh
+uth --version
+uth setup
+uth ui
+```
+
+Use version 0.3.0 or later. Setup looks for `SKILL.md` files under `~/.agents/skills`, `~/.claude/skills` and `~/.codex/skills`, in that order. It adds missing skills and runs the same checks as `uth doctor`. Existing IDs keep their entries. Zero skills is normal on a new machine. Use `uth setup --skills DIR` to add your own trusted folder. Use `uth index` with **all** desired roots to rebuild the skill list after moving or editing skills.
+
+### Connect your agents (optional)
+
+```sh
+uth setup --codex --claude
+```
+
+Use either flag or both. Each flag appends the bundled [instructions](AGENT-INSTRUCTIONS.md) once to the corresponding user file, `~/.codex/AGENTS.md` or `~/.claude/CLAUDE.md`. Setup preserves existing text and skips files that already contain the UTH heading. These paths refer to your user profile even when you set `--home` or `UTH_HOME`. Restart the agent to load the instructions.
+
+### Add a project (optional)
+
+From your project root, substitute your own directories for `skills` and `wiki`. Omit either option if you only have one directory.
+
+```sh
+uth setup --skills ./skills --docs ./wiki
+uth docs info
+uth docs search "installation"
+```
+
+Repeat `--skills` or `--docs` for more directories. Passing `--docs` replaces the document index for the current project with the selected roots. Run `uth docs refresh` when the files change.
+
+**Moving to a new computer?** Copy or clone the trusted skill and documentation sources. Run setup again to index the local paths. Register the [MCP servers](#mcp-tools) you use and set required [vault entries](#vault) on the new computer. Setup does not transfer credentials or install external tools.
+
+## Build from source
+
+To build from GitHub, use a recent stable Rust toolchain. On Ubuntu, install `build-essential pkg-config libssl-dev libdbus-1-dev`. Windows builds require the Visual Studio C++ build tools and Windows SDK.
 
 ```sh
 cargo install --git https://github.com/efekurucay/usethatharness --locked
-uth index "$HOME/.agents/skills"
-uth doctor
+uth setup
 uth ui
 ```
 
@@ -167,7 +204,7 @@ Use a local HTTP client with the same token and the printed IPv4 address. All en
 
 To permit a specific tool, start with `uth serve --allow local.echo`. Repeat the flag for more IDs. POST JSON with content type application/json and body `{"id":"local.echo","input":{"text":"hello"}}`. The limit is 1 MiB. The allow list grants all operations that tool supports. The service does not expose personal memory, arbitrary commands, JavaScript execution or catalog management. CLI usage is independent of the HTTP service.
 
-Provider OAuth remains with the host agent. The binary does not modify agent configuration. The optional common instructions are in [AGENT-INSTRUCTIONS.md](AGENT-INSTRUCTIONS.md).
+Provider OAuth remains with the host agent. Only the explicit [agent setup flags](#connect-your-agents-optional) write agent instructions.
 
 ## Project knowledge
 

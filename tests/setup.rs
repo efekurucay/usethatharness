@@ -1,0 +1,130 @@
+use serde_json::Value;
+use std::{fs, path::PathBuf, process::Command};
+
+struct Home(PathBuf);
+
+impl Home {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("uth setup {} {name}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        Self(root)
+    }
+
+    fn cmd(&self) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_uth"));
+        cmd.current_dir(&self.0)
+            .env("HOME", &self.0)
+            .env("USERPROFILE", &self.0)
+            .env("UTH_HOME", self.0.join("catalog"));
+        cmd
+    }
+
+    fn run(&self, args: &[&str]) -> Value {
+        let out = self.cmd().arg("--json").args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    fn skill(&self, dir: &str, id: &str) {
+        let dir = self.0.join(dir).join(id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {id}\ndescription: Discover {id}\n---\n"),
+        )
+        .unwrap();
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn empty_setup_gives_next_steps_without_modifying_agents() {
+    let home = Home::new("empty");
+    let out = home.cmd().arg("setup").output().unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("uth setup --skills"));
+    assert!(!text.contains('{'));
+    assert_eq!(home.run(&["setup"])["doctor"]["ok"], true);
+    assert!(!home.0.join(".codex").exists());
+    assert!(!home.0.join(".claude").exists());
+}
+
+#[test]
+fn discovers_skills_and_keeps_existing_ids_and_project_docs() {
+    let home = Home::new("skills");
+    home.skill("custom", "shared");
+    home.run(&["index", "custom"]);
+    home.skill(".agents/skills", "shared");
+    home.skill(".codex/skills", "codex");
+    home.skill(".claude/skills", "claude");
+    home.skill("team skills", "team");
+    fs::create_dir(home.0.join("wiki")).unwrap();
+    fs::write(
+        home.0.join("wiki/start.md"),
+        "# Onboarding\nInstall the tools.",
+    )
+    .unwrap();
+    let report = home.run(&["setup", "--skills", "team skills", "--docs", "wiki"]);
+    assert_eq!(report["docs"]["files"], 1);
+    assert_eq!(report["skills"], 4);
+    assert_eq!(home.run(&["setup"])["skills"], 4);
+    assert_eq!(home.run(&["docs", "info"])["passages"], 1);
+    assert!(
+        home.run(&["describe", "shared"])["location"]
+            .as_str()
+            .unwrap()
+            .contains("custom")
+    );
+    assert!(
+        !home
+            .cmd()
+            .args(["setup", "--skills", "missing"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(home.run(&["doctor"])["counts"]["skill"], 4);
+}
+
+#[test]
+fn agent_setup_is_explicit_and_repeatable() {
+    let home = Home::new("agents");
+    let codex = home.0.join(".codex/AGENTS.md");
+    let claude = home.0.join(".claude/CLAUDE.md");
+    fs::create_dir(codex.parent().unwrap()).unwrap();
+    fs::write(&codex, "My own instructions").unwrap();
+    home.run(&["setup", "--codex"]);
+    assert!(!claude.exists());
+    let before = fs::read_to_string(&codex).unwrap();
+    assert!(before.starts_with("My own instructions\n\n## Local discovery (uth)"));
+    home.run(&["setup", "--codex", "--claude"]);
+    assert_eq!(fs::read_to_string(codex).unwrap(), before);
+    assert_eq!(
+        fs::read_to_string(claude).unwrap(),
+        include_str!("../AGENT-INSTRUCTIONS.md")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_to_append_to_linked_agent_files() {
+    let home = Home::new("symlink");
+    let target = home.0.join("other.md");
+    fs::write(&target, "Untouched").unwrap();
+    fs::create_dir(home.0.join(".codex")).unwrap();
+    std::os::unix::fs::symlink(&target, home.0.join(".codex/AGENTS.md")).unwrap();
+    let output = home.cmd().args(["setup", "--codex"]).output().unwrap();
+    assert!(!output.status.success());
+    assert_eq!(fs::read_to_string(target).unwrap(), "Untouched");
+}
