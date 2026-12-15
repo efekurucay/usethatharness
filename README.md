@@ -125,7 +125,7 @@ uth show web-perf
 
 Quote the entire string to keep pipes out of the shell. Supply up to 16 alternatives. Search merges distinct phrases one rank at a time, with exact ID matches first, followed by compound IDs whose words are all present across the alternatives. When phrases outnumber slots, the first phrase keeps priority and the other lists are ordered by how many lists contain their leading result. The total result limit defaults to three. Grep checks literal alternatives in one pass and reports the first matching line per skill. Use a web search for missing capabilities only when appropriate. Review the source and register a trusted local adapter explicitly. Never install a search result automatically.
 
-Each individual search prioritizes exact IDs, then prefix terms with BM25 weights 8 for ID and 1 for description. For a phrase of four or more terms, a description-only match requires at least two distinct matching words. A one-edit typo fallback fills open slots for longer terms. Grep reports one literal line per matching file. Use `--json` for structured output. Search returns short previews. Show loads the full file. Resolve relative references from the skill location in describe.
+Each individual search prioritizes exact IDs, then prefix terms with BM25 weights 8 for ID and 1 for description. A phrase with four or more terms needs two distinct matches across the ID and description. One term suffices when it equals the ID or appears as a full word in both fields. For two or three terms, a description prefix match also suffices. Multi-word queries skip the one-edit fallback on compound IDs with hyphens or underscores. Use a single keyword for partial ID lookup. Grep reports one literal line per matching file. Use `--json` for structured output. Search returns short previews. Use the name after `ID:` for `describe`, `show` and `/info`. Read a matching skill with `uth show ID`. Use `uth describe ID` for metadata or a tool schema. Resolve relative references from the skill location in describe.
 
 ## Local adapters and Code Mode
 
@@ -214,10 +214,21 @@ From a project root, index selected Markdown directories. Each scope has its own
 uth docs index wiki
 uth docs info
 uth docs search 'release owner|ticket branch'
+uth docs related wiki/README.md
+uth docs check
 uth docs refresh
 ```
 
-Use `--folder DIR` for a different scope. Supply absolute document roots or paths relative to the working directory. All roots must be inside the scope. Index replaces its root set. Search and refresh use the nearest indexed ancestor, including when invoked from nested directories. Remove only deletes the exact scope's index with `uth docs remove`. Hidden paths, symlinks, build outputs and dependency trees are skipped. Search uses literal FTS phrases separated by a quoted pipe. The CLI verifies the digest of each matched document and refuses stale excerpts. Refresh after edits, moves or additions, as fresh terms cannot match until indexed. Code Mode can call `await catalog.docs("first phrase|second phrase")`.
+Use `--folder DIR` for a different scope. Supply absolute document roots or paths relative to the working directory. All roots must be inside the scope. Index replaces its root set. A local index up to the checkout root wins. A linked Git worktree with a verified backlink then inherits the main checkout's nearest index. Search marks inherited hits with `shared_scope`. Verify against the active branch. To isolate a worktree, index its own wiki there. Check `docs info` before refreshing, as refresh rebuilds the resolved index. Ordinary directories use their nearest indexed ancestor. Remove only deletes the exact scope's index with `uth docs remove`. Hidden paths, symlinks, build outputs and dependency trees are skipped. Search uses literal FTS phrases separated by a quoted pipe. The CLI verifies the digest of each matched document and refuses stale excerpts. Refresh after edits, moves or additions, as fresh terms cannot match until indexed. Code Mode can call `await catalog.docs("first phrase|second phrase")`.
+
+`docs related FILE` accepts an indexed source path relative to the current directory or absolute. It returns up to six neighboring documents (use `--limit 1..20`). For outgoing links the line belongs to FILE, for incoming links it belongs to the other document. The index recognizes simple Markdown links, backtick paths and unique ADR identifiers like `ADR-009`. It skips triple-backtick blocks. Search and related expose Status lines near the start of ADR files. Verify the text before acting on a reference.
+
+`docs check` compares paths and hashes across the resolved roots. Inspect the JSON `clean` flag. A successful scan can report drift. Refresh to incorporate new links or enable these commands on an index without link data. These checks measure document changes only.
+
+### Optional development workflow
+
+[development-workflow](skills/development-workflow/SKILL.md) is a portable skill for risk-based planning, implementation, review and wiki maintenance. Include the repository's `skills` directory alongside your trusted skill roots when indexing, or install it in a native skill directory. It provides guidance. Verification enforcement belongs to project checks. No background process or conversation log is required.
+
 
 ## Large results
 
@@ -302,6 +313,14 @@ A separate GPT-6 Luna run used the 12 tasks in `experiments/transfer.json`. The 
 | Pi GLM-5.3-Flash | 11 | 12 | 12 |
 
 Each row uses the same 12 requests against 82 skills and 291 MCP tools. The GLM harnesses also produced standalone queries in `experiments/single`. On the separate selection set, GPT-6 Luna matched 10 of 12 labels with all IDs, 11 with shortlisted IDs and 12 with previews plus a relevance check. The last condition changes both prompt and available information. This is a diagnostic sample, not evidence of a general improvement in answer quality.
+
+## Local skill discovery probe
+
+Build with `cargo build --locked`. With `qwen3:4b-instruct-2507-q4_K_M` installed locally, start `OLLAMA_HOST=127.0.0.1:12439 OLLAMA_NO_CLOUD=1 ollama serve` in a separate terminal. Run `python3 experiments/discovery.py AGENT-INSTRUCTIONS.md` from the repository root. Pass additional instruction files to compare variants against the same no-guidance control.
+
+Run `python3 experiments/discovery.py --extended AGENT-INSTRUCTIONS.md` for a second set with nine skills, including two invoice workflows. Each task starts with fresh messages. The probe permits only UTH search, describe and show requests against a temporary synthetic catalog. A skill task requires reading the intended skill, opening no unrelated skills and returning the expected detail. Routine tasks require the answer without any tool call. The missing-skill case requires an empty search, no skill read and an explicit `MISSING` answer.
+
+Each JSON line includes requested commands, answer, elapsed seconds and summed Ollama prompt and generation counts. Prompt counts include repeated context. Compare variants within the same task set and build. This measures one local model in a restricted loop. Native agents, cache savings and production task quality need separate evaluation.
 
 ## Acceptance checks
 

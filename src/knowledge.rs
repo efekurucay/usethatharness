@@ -33,6 +33,14 @@ enum Action {
     /// Rebuild the nearest index from its registered roots.
     Refresh,
     Info,
+    /// Compare indexed document hashes and paths with the current files.
+    Check,
+    /// Show direct Markdown references, ADRs and backlinks.
+    Related {
+        file: PathBuf,
+        #[arg(long, default_value_t = 6)]
+        limit: usize,
+    },
     /// Remove only the index belonging to this exact folder.
     Remove,
 }
@@ -59,16 +67,73 @@ fn scan(root: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
     }
     Ok(())
 }
-fn build(db: &mut Connection, roots: Vec<PathBuf>, scope: &Path) -> Result<Value> {
+fn worktree_main(root: &Path) -> Option<PathBuf> {
+    let file = root.join(".git");
+    if !file.is_file() || file.is_symlink() {
+        return None;
+    }
+    let raw = fs::read_to_string(&file).ok()?;
+    let meta = root
+        .join(raw.trim().strip_prefix("gitdir: ")?)
+        .canonicalize()
+        .ok()?;
+    let common = meta
+        .join(fs::read_to_string(meta.join("commondir")).ok()?.trim())
+        .canonicalize()
+        .ok()?;
+    let back = meta
+        .join(fs::read_to_string(meta.join("gitdir")).ok()?.trim())
+        .canonicalize()
+        .ok()?;
+    if back != file || !common.ends_with(".git") || meta.parent()? != common.join("worktrees") {
+        return None;
+    }
+    Some(common.parent()?.to_owned())
+}
+
+fn resolve(base: &Path, dir: &Path) -> Option<PathBuf> {
+    let mut inside_repo = false;
+    for p in dir.ancestors() {
+        if db_path(base, p).is_file() {
+            return Some(p.to_owned());
+        }
+        if !inside_repo && p.join(".git").exists() {
+            if let Some(main) = worktree_main(p) {
+                return main
+                    .ancestors()
+                    .find(|a| db_path(base, a).is_file())
+                    .map(Path::to_owned);
+            }
+            inside_repo = true;
+        }
+    }
+    None
+}
+
+fn inventory(roots: &[PathBuf], scope: &Path) -> Result<Vec<PathBuf>> {
     let mut files = vec![];
-    for root in &roots {
-        scan(root, &mut files).with_context(|| root.display().to_string())?
+    for root in roots {
+        ensure!(
+            root.starts_with(scope) && root.canonicalize()? == *root,
+            "Document root moved"
+        );
+        scan(root, &mut files).with_context(|| root.display().to_string())?;
     }
     files.sort();
     files.dedup();
+    Ok(files)
+}
+
+fn build(db: &mut Connection, roots: Vec<PathBuf>, scope: &Path) -> Result<Value> {
+    let files = inventory(&roots, scope)?;
+    let links = crate::relations::Links::new(&files, &roots, scope);
     let tx = db.transaction()?;
     tx.execute_batch(
         "DROP TABLE IF EXISTS passages; DROP TABLE IF EXISTS sources;
+    DROP TABLE IF EXISTS documents; DROP TABLE IF EXISTS links;
+    CREATE TABLE documents(file TEXT PRIMARY KEY,digest BLOB,decision TEXT);
+    CREATE TABLE links(src TEXT,dst TEXT,line INTEGER,PRIMARY KEY(src,dst));
+    CREATE INDEX backlinks ON links(dst);
     CREATE VIRTUAL TABLE passages USING fts5(title,body,content='');
     CREATE TABLE sources(id INTEGER PRIMARY KEY,file TEXT,line INTEGER,digest BLOB);
     CREATE TABLE IF NOT EXISTS config(roots TEXT); DELETE FROM config;",
@@ -84,6 +149,7 @@ fn build(db: &mut Connection, roots: Vec<PathBuf>, scope: &Path) -> Result<Value
         for file in &files {
             let text = fs::read_to_string(file).with_context(|| file.display().to_string())?;
             let digest = Sha256::digest(text.as_bytes());
+            links.record(&tx, file, &text, &digest)?;
             let mut title = String::new();
             let mut body = String::new();
             let mut first = 1;
@@ -147,25 +213,32 @@ pub fn handle(base: &Path, args: Docs) -> Result<Value> {
         fs::remove_file(db_path(base, &dir))?;
         return Ok(json!({"removed":dir}));
     }
-    let scope = dir
-        .ancestors()
-        .find(|p| db_path(base, p).is_file())
-        .context(
-            "No local index here. Run uth docs index <wiki-directory> from the project root",
-        )?;
+    let resolved = resolve(base, &dir).context(
+        "No local index here. Run uth docs index <wiki-directory> from the project root",
+    )?;
+    let scope = resolved.as_path();
     let mut db = Connection::open(db_path(base, scope))?;
     let raw: String = db.query_row("SELECT roots FROM config", [], |r| r.get(0))?;
     let roots: Vec<PathBuf> = serde_json::from_str(&raw)?;
+    let graph = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='documents')",
+        [],
+        |r| r.get::<_, bool>(0),
+    )?;
     match args.action {
+        Action::Check => {
+            ensure!(graph, "Run uth docs refresh to index document links");
+            crate::relations::check(&db, inventory(&roots, scope)?)
+        }
+        Action::Related { file, limit } => {
+            ensure!(graph, "Run uth docs refresh to index document links");
+            ensure!((1..=20).contains(&limit), "Use a limit of 1 to 20");
+            crate::relations::related(&db, &file.canonicalize()?, limit)
+        }
         Action::Info => Ok(
             json!({"scope":scope,"roots":roots,"passages":db.query_row("SELECT count(*) FROM sources",[],|r|r.get::<_,usize>(0))?}),
         ),
-        Action::Refresh => {
-            for r in &roots {
-                ensure!(r.canonicalize()? == *r, "Document root moved")
-            }
-            build(&mut db, roots, scope)
-        }
+        Action::Refresh => build(&mut db, roots, scope),
         Action::Search { query, limit } => {
             ensure!((1..=20).contains(&limit), "Use a limit of 1 to 20");
             let phrases = alternatives(&query)?;
@@ -217,7 +290,21 @@ pub fn handle(base: &Path, args: Docs) -> Result<Value> {
                     .min()
                     .map(|pos| lower[..pos].chars().count().saturating_sub(90))
                     .unwrap_or(0);
-                hits.push(json!({"file":file,"line":line,"excerpt":excerpt.chars().skip(start).take(640).collect::<String>()}));
+                let mut hit = json!({"file":file,"line":line,"excerpt":excerpt.chars().skip(start).take(640).collect::<String>()});
+                if graph {
+                    let decision: Option<String> = db.query_row(
+                        "SELECT decision FROM documents WHERE file=?",
+                        [file.to_str()],
+                        |r| r.get(0),
+                    )?;
+                    if let Some(value) = decision {
+                        hit["decision_status"] = json!(value);
+                    }
+                }
+                if !dir.starts_with(scope) {
+                    hit["shared_scope"] = json!(scope);
+                }
+                hits.push(hit);
             }
             Ok(Value::Array(hits))
         }
