@@ -128,6 +128,29 @@ pub fn list(db: &Connection) -> Result<Vec<Value>> {
     let mut s = db.prepare("SELECT * FROM items ORDER BY id")?;
     Ok(s.query_map([], entry)?.collect::<rusqlite::Result<_>>()?)
 }
+// A single fragment of a compound ID can be incidental in a multi-word query.
+fn relevant(terms: &[String], id: &str, desc: &str) -> bool {
+    let separator = |c: char| !c.is_alphanumeric();
+    let mut first = None;
+    for term in terms {
+        let named = id.split(separator).any(|w| w.starts_with(term));
+        if term == id || (terms.len() < 4 && desc.split(separator).any(|w| w.starts_with(term))) {
+            return true;
+        }
+        let described = desc.split(separator).any(|w| w == term);
+        if named && described && id.split(separator).any(|w| w == term) {
+            return true;
+        }
+        if named || described {
+            if first.is_some_and(|word| word != term) {
+                return true;
+            }
+            first = Some(term);
+        }
+    }
+    false
+}
+
 fn ranked(db: &Connection, q: &str, n: usize) -> Result<Vec<Value>> {
     let terms: Vec<_> = q
         .split(|c: char| !c.is_alphanumeric())
@@ -146,14 +169,12 @@ fn ranked(db: &Connection, q: &str, n: usize) -> Result<Vec<Value>> {
         "SELECT * FROM items WHERE items MATCH ?1
          ORDER BY (id=?2 COLLATE NOCASE) DESC,bm25(items,8,1),id LIMIT ?3",
     )?;
-    // A single description word in a long query often matches an unrelated task.
-    // A named capability is useful even when its description uses different wording.
     let mut found = Vec::new();
     for row in stmt.query_map(
         params![
             expr,
             q,
-            if terms.len() >= 4 {
+            if terms.len() >= 2 {
                 n.saturating_mul(8)
             } else {
                 n
@@ -162,23 +183,11 @@ fn ranked(db: &Connection, q: &str, n: usize) -> Result<Vec<Value>> {
         entry,
     )? {
         let item = row?;
-        if terms.len() >= 4 {
+        if terms.len() >= 2 {
             let id = item["id"].as_str().unwrap().to_lowercase();
             let desc = item["description"].as_str().unwrap().to_lowercase();
-            let named = id
-                .split(|c: char| !c.is_alphanumeric())
-                .any(|word| terms.iter().any(|t| word.starts_with(t)));
-            if !named {
-                let mut matched = terms.iter().filter(|term| {
-                    desc.split(|c: char| !c.is_alphanumeric())
-                        .any(|word| word == term.as_str())
-                });
-                let Some(first) = matched.next() else {
-                    continue;
-                };
-                if !matched.any(|other| other != first) {
-                    continue;
-                }
+            if !relevant(&terms, &id, &desc) {
+                continue;
             }
         }
         found.push(item);
@@ -193,6 +202,9 @@ fn ranked(db: &Connection, q: &str, n: usize) -> Result<Vec<Value>> {
                 continue;
             }
             let id = e["id"].as_str().unwrap();
+            if terms.len() >= 2 && id.contains(['-', '_']) {
+                continue;
+            }
             let distance = terms
                 .iter()
                 .filter(|s| (5..=64).contains(&s.len()))

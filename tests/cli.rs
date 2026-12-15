@@ -228,7 +228,31 @@ fn terminal() {
     let o = p.wait_with_output().unwrap();
     assert!(o.status.success());
     let s = String::from_utf8(o.stdout).unwrap();
-    assert!(s.contains("web-perf") && s.contains("No results") && s.contains("Search"));
+    assert!(s.contains("ID: web-perf") && s.contains("No results") && s.contains("Search"));
+    let search = |query: &str| {
+        let result = Command::new(env!("CARGO_BIN_EXE_uth"))
+            .current_dir(&c.0)
+            .env("UTH_HOME", c.0.join(".uth"))
+            .args(["search", query])
+            .output()
+            .unwrap();
+        assert!(result.status.success());
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let text = search("speed");
+    assert!(text.contains("uth show ID"));
+    assert!(!text.contains("secretword"));
+    let row = text.trim_start().strip_prefix("ID: ").unwrap();
+    let id = row.split_whitespace().next().unwrap();
+    assert_eq!(c.call(&["describe", id])["id"], "web-perf");
+    assert_eq!(
+        c.call(&["show", id]).as_str().unwrap().lines().last(),
+        Some("secretword")
+    );
+    c.call(&["add", "echo", &node_path(), "literal echo"]);
+    assert!(!search("literal").contains("uth show"));
+    assert!(search("unrelated").contains("No results"));
+    assert_eq!(c.call(&["search", "unrelated"]), serde_json::json!([]));
 }
 
 impl Case {
@@ -525,6 +549,29 @@ fn weak_matches_do_not_invent_a_specialist() {
         "web-perf"
     );
     assert_eq!(c.call(&["search", "query"])[0]["id"], "web-perf");
+    c.call(&[
+        "add",
+        "invoice-check",
+        &node_path(),
+        "Validate invoice totals",
+    ]);
+    for query in [
+        "local version check code",
+        "local version chekc code",
+        "control code|version control|check code",
+        "check check",
+    ] {
+        assert_eq!(c.call(&["search", query]), serde_json::json!([]));
+    }
+    for query in [
+        "check",
+        "chekc",
+        "show local invoice data",
+        "show local invoice check",
+        "find invoice totals here",
+    ] {
+        assert_eq!(c.call(&["search", query])[0]["id"], "invoice-check");
+    }
 }
 
 #[test]
@@ -709,4 +756,96 @@ fn compound_name_across_alternatives() {
         c.call(&["search", "open web app|perf|open"])[0]["id"],
         "open"
     );
+}
+
+#[test]
+fn docs_follow_linked_worktrees_with_local_precedence() {
+    let c = Case::new("linked");
+    let meta = c.0.join("main/repo/.git/worktrees/topic");
+    fs::create_dir_all(&meta).unwrap();
+    for folder in ["main", "main/repo", "topic"] {
+        let wiki = c.0.join(folder).join("wiki");
+        fs::create_dir_all(&wiki).unwrap();
+        fs::write(wiki.join("guide.md"), folder).unwrap();
+    }
+    let marker = c.0.join("topic/.git");
+    fs::write(&marker, "gitdir: ../main/repo/.git/worktrees/topic\n").unwrap();
+    fs::write(meta.join("commondir"), "../..\n").unwrap();
+    let index = |dir: &str| c.call(&["docs", "--folder", dir, "index", &format!("{dir}/wiki")]);
+    let info = || c.call(&["docs", "--folder", "topic/wiki", "info"]);
+    let main = index("main");
+    assert!(
+        !c.cmd()
+            .args(["docs", "--folder", "topic", "info"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fs::write(meta.join("gitdir"), marker.to_str().unwrap()).unwrap();
+    assert_eq!(info()["scope"], main["scope"]);
+    assert_eq!(
+        c.call(&["docs", "--folder", "topic", "search", "main"])[0]["shared_scope"],
+        main["scope"]
+    );
+    let repo = index("main/repo");
+    assert_eq!(info()["scope"], repo["scope"]);
+    let local = index("topic");
+    assert_eq!(info()["scope"], local["scope"]);
+}
+
+#[test]
+fn docs_decisions_links_and_drift() {
+    let c = Case::new("links");
+    let root = c.0.join("wiki");
+    fs::create_dir_all(root.join("decisions")).unwrap();
+    fs::write(
+        root.join("decisions/ADR-008-a.md"),
+        "# ADR-008\n- Status: Superseded by ADR-009\nclone-job",
+    )
+    .unwrap();
+    fs::write(
+        root.join("decisions/ADR-009-b.md"),
+        "# ADR-009\n- Status: Accepted\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("guide.md"),
+        "[clone](decisions/ADR-008-a.md#job)\n`wiki/decisions/ADR-008-a.md`\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("ignored.md"),
+        "`other/ADR-008-b.md`\n```\nADR-008\n```\n",
+    )
+    .unwrap();
+    c.call(&["docs", "index", "wiki"]);
+    let matches = c.call(&["docs", "search", "clone-job"]);
+    assert_eq!(matches[0]["decision_status"], "Superseded by ADR-009");
+    let edges = c.call(&["docs", "related", "wiki/decisions/ADR-008-a.md"]);
+    assert_eq!(edges.as_array().unwrap().len(), 2);
+    assert!(
+        edges
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["direction"] == "out" && e["decision_status"] == "Accepted")
+    );
+    fs::write(root.join("guide.md"), "changed").unwrap();
+    fs::write(root.join("extra.md"), "new").unwrap();
+    fs::remove_file(root.join("ignored.md")).unwrap();
+    let drift = c.call(&["docs", "check"]);
+    for key in ["added", "changed", "missing"] {
+        assert_eq!(drift[key].as_array().unwrap().len(), 1);
+    }
+    assert!(
+        !c.cmd()
+            .args(["docs", "related", "wiki/decisions/ADR-008-a.md"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    c.call(&["docs", "refresh"]);
+    assert_eq!(c.call(&["docs", "check"])["clean"], true);
 }

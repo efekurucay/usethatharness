@@ -4,6 +4,7 @@ mod knowledge;
 mod mcp;
 mod memory;
 mod output;
+mod relations;
 mod session;
 mod setup;
 mod vault;
@@ -107,7 +108,7 @@ enum Action {
     Ui,
 }
 fn show(entries: &[Value]) {
-    for (i, row) in entries.iter().enumerate() {
+    for row in entries {
         let preview = row["description"]
             .as_str()
             .unwrap_or_default()
@@ -115,8 +116,7 @@ fn show(entries: &[Value]) {
             .collect::<Vec<_>>()
             .join(" ");
         println!(
-            "  {:>2}   {}  ·  {}\n       {}",
-            i + 1,
+            "  ID: {}  ·  {}\n      {}",
             row["id"].as_str().unwrap(),
             row["kind"].as_str().unwrap(),
             preview.chars().take(70).collect::<String>()
@@ -242,6 +242,7 @@ fn main() -> Result<()> {
         return runtime()?.block_on(api::serve(root, args));
     }
     let mut db = catalog::open(&root)?;
+    let searching = matches!(a.action, Action::Search { .. });
     let v = match a.action {
         Action::Docs(args) => knowledge::handle(&root, args)?,
         Action::Index { roots } => catalog::index(&mut db, &roots, true)?,
@@ -264,7 +265,16 @@ fn main() -> Result<()> {
                 return output::capture(&root, &bytes[..])?.print(false, io::stdout());
             }
         }
-        Action::Search { query, limit } => catalog::preview(&db, &query, limit)?,
+        Action::Search { query, limit } => {
+            let hits = catalog::preview(&db, &query, limit)?;
+            if !a.json && hits.as_array().is_some_and(Vec::is_empty) {
+                println!(
+                    "No results. Retry once with short English synonyms separated by |. Omit generic words."
+                );
+                return Ok(());
+            }
+            hits
+        }
         Action::Grep { query, limit } => {
             let mut hits = vec![];
             ensure!(!query.trim().is_empty(), "Empty query");
@@ -399,6 +409,9 @@ fn main() -> Result<()> {
         && arr.first().is_some_and(|e| e.get("kind").is_some())
     {
         show(arr);
+        if searching && arr.iter().any(|row| row["kind"] == "skill") {
+            println!("Read a matching skill with: uth show ID");
+        }
     } else {
         println!(
             "{}",
