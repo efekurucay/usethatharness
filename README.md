@@ -152,7 +152,9 @@ Register a trusted stdio executable with an absolute path. Use absolute script p
 ```sh
 uth mcp add local /absolute/path/to/server -- --stdio
 uth mcp list
-uth search 'local.echo|repeat phrase'
+uth list --kind skill
+uth list --server local
+uth search 'echo|repeat phrase' --server local
 uth describe local.echo
 printf '%s' '{"text":"hello"}' | uth call local.echo -
 uth exec <<'JS'
@@ -163,6 +165,8 @@ JS
 uth mcp refresh local
 uth mcp remove local
 ```
+
+Both list and search accept `--kind skill|command|mcp` and `--server ALIAS`. The server filter matches the exact registered alias and implies `mcp`. Combining it with another kind is an error. Search applies these filters before limiting results, including for spelling suggestions. Use the returned `SERVER.TOOL` ID for describe and call.
 
 Add and refresh initialize the server and follow tool pagination. A failed refresh preserves the indexed tools. IDs have the form SERVER.TOOL. A server name accepts letters, digits, underscores and hyphens. Reindexing skills preserves MCP entries. List, search and describe use SQLite without starting the server. Only describe returns the detailed schema. Discovery times out after 60 seconds and calls after 300 seconds. Check the result including the isError field and any external effects before retrying.
 
@@ -196,8 +200,8 @@ Use a local HTTP client with the same token and the printed IPv4 address. All en
 
 | Endpoint | Result |
 | --- | --- |
-| GET /v1/search?q=performance%7Clighthouse&limit=3 | Compact metadata, 1 to 50 results |
-| GET /v1/capabilities | All catalog entries without filesystem paths |
+| GET /v1/search?q=performance%7Clighthouse&limit=3 | Compact metadata, 1 to 50 results. Optional kind and server filters |
+| GET /v1/capabilities | Catalog entries without filesystem paths. Optional kind and server filters |
 | GET /v1/capabilities/local.echo | One entry with its MCP schema if applicable |
 | GET /v1/skills/web-perf/content | Selected skill Markdown in JSON |
 | POST /v1/actions/run | Explicitly enabled MCP tool result |
@@ -249,7 +253,7 @@ uth review latest
 ```
 
 - `run --end YYYY-MM-DD` refreshes one seven-day snapshot, excluding the end date. It reads structured events locally from `$CODEX_HOME/sessions/YYYY/MM/DD/*.jsonl` and `$CLAUDE_CONFIG_DIR/projects/*/*.jsonl`, defaulting to `~/.codex` and `~/.claude`. Archived or nested subagent logs are outside these patterns. Missing sources, malformed lines and sample counts are reported. Files last modified before the window are skipped. Keep the same source roots across comparisons.
-- `enable` opts into best-effort daily counts of CLI searches, empty results and successful skill reads. Only audit, performance and workflow reads have separate counters. Other skill names, queries, raw messages, paths, arguments and outputs are not copied to the review store. Native reads outside UTH are invisible. A busy database may drop increments. Incomplete weeks are excluded from discovery comparisons. `uth review disable` stops these counters only.
+- `enable` opts into best-effort daily counts of CLI searches, empty results and successful skill reads. It also counts dispatched MCP calls and errors by registered server alias. Transport failures and tool results with `isError: true` count as errors. Weekly totals cover observed calls through UTH only. Tool names and payloads are excluded. Only audit, performance and workflow reads have separate counters. Other skill names, queries, raw messages, paths, arguments and outputs are not copied to the review store. Native reads outside UTH are invisible. A busy database may drop increments. Incomplete weeks are excluded from discovery comparisons. `uth review disable` stops these counters only.
 - Token totals include reported cache reads and writes. Input minus cache reads per usage record is a diagnostic proxy. Providers and workloads differ. User turns are structured message events, not counts of corrections. Tool errors include explicit failures and recognized nonzero exits. Consecutive failures of the same tool need not be retries. Neither costs nor task success can be inferred from these figures.
 - The digest compares adjacent weeks, excludes missing or malformed sources and requires at least 20 samples per side before suggesting an experiment for a rising rate. This is a noise guard, not a significance test. When multiple candidates qualify, optional `--ollama /absolute/path/to/ollama` starts a temporary loopback-only Ollama process with cloud disabled. The installed `qwen3:4b-instruct-2507-q4_K_M` ranks aggregate pairs only. No model download, remote agent call, generated shell command or automatic edit. Without the model, local rankings still work.
 - After a human decision, use `uth review decide --end YYYY-MM-DD METRIC STATE` with the report's exclusive end and printed key. States are `watch`, `dismissed`, `accepted` and `applied`. This records a decision only. Record application after verification. The next eligible full week is compared with the baseline. Change the decision to resume a dismissed experiment. Refresh the digest for updated decisions.

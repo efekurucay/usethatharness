@@ -45,6 +45,7 @@ fn today() -> NaiveDate {
 }
 
 pub enum Event<'a> {
+    Mcp { server: &'a str, failed: bool },
     Search(bool),
     Read(&'a str),
 }
@@ -61,7 +62,13 @@ pub fn record(root: &Path, event: Event<'_>) {
     if db.busy_timeout(Duration::from_millis(10)).is_err() {
         return;
     }
+    let mcp_key;
     let key = match event {
+        Event::Mcp { server, failed } => {
+            let outcome = if failed { "failed" } else { "ok" };
+            mcp_key = format!("mcp:{outcome}:{server}");
+            &mcp_key
+        }
         Event::Search(true) => "empty",
         Event::Search(false) => "hit",
         Event::Read("harness-audit") => "audit",
@@ -122,6 +129,7 @@ fn snapshot(db: &Connection, end: NaiveDate) -> Result<Value> {
     let mut stmt =
         db.prepare("SELECT kind,sum(n) FROM daily WHERE day>=?1 AND day<?2 GROUP BY kind")?;
     let mut rows = stmt.query(params![start, end])?;
+    let mut servers = serde_json::Map::new();
     let (mut searches, mut reads) = (0i64, 0i64);
     while let Some(r) = rows.next()? {
         let key: String = r.get(0)?;
@@ -137,9 +145,22 @@ fn snapshot(db: &Connection, end: NaiveDate) -> Result<Value> {
                 reads += n;
                 counters[key] = json!(n)
             }
-            _ => {}
+            _ => {
+                if let Some((outcome, server)) =
+                    key.strip_prefix("mcp:").and_then(|s| s.split_once(':'))
+                {
+                    let stats = servers
+                        .entry(server)
+                        .or_insert_with(|| json!({"calls":0,"errors":0}));
+                    stats["calls"] = json!(stats["calls"].as_i64().unwrap() + n);
+                    if outcome == "failed" {
+                        stats["errors"] = json!(n);
+                    }
+                }
+            }
         }
     }
+    counters["mcp_servers"] = Value::Object(servers);
     counters["searches"] = json!(searches);
     counters["skill_reads"] = json!(reads);
     data["uth"] = counters;

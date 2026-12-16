@@ -68,9 +68,12 @@ enum Action {
     },
     /// Check catalog integrity and local paths without starting tools.
     Doctor,
-    List,
+    /// List capabilities by type or MCP server.
+    List(Filter),
     /// Search metadata with one phrase or alternatives like 'web speed|lighthouse'.
     Search {
+        #[command(flatten)]
+        filter: Filter,
         query: String,
         #[arg(long, default_value_t = 3)]
         limit: usize,
@@ -111,6 +114,20 @@ enum Action {
     /// Interactive, read-only terminal catalog.
     Ui,
 }
+#[derive(clap::Args)]
+struct Filter {
+    #[arg(long, value_name = "skill|mcp|command")]
+    kind: Option<String>,
+    /// Exact registered MCP server alias.
+    #[arg(long)]
+    server: Option<String>,
+}
+impl Filter {
+    fn scope(&self) -> Result<catalog::Scope<'_>> {
+        catalog::Scope::new(self.kind.as_deref(), self.server.as_deref())
+    }
+}
+
 fn show(entries: &[Value]) {
     for row in entries {
         let preview = row["description"]
@@ -196,7 +213,7 @@ fn ui(db: &Connection) -> Result<()> {
                 }
                 _ => {
                     let started = std::time::Instant::now();
-                    match catalog::search(db, q, rows.len()) {
+                    match catalog::search(db, q, rows.len(), Default::default()) {
                         Ok(items) => results = items,
                         Err(e) => {
                             println!("{e}");
@@ -255,7 +272,7 @@ fn main() -> Result<()> {
         Action::Index { roots } => catalog::index(&mut db, &roots, true)?,
         Action::Setup(args) => return setup::run(&root, &mut db, args, a.json),
         Action::Doctor => catalog::doctor(&db)?,
-        Action::List => Value::Array(catalog::list(&db)?),
+        Action::List(filter) => Value::Array(filter.scope()?.list(&db)?),
         Action::Mcp(action) => runtime()?.block_on(mcp::handle(&root, &mut db, action))?,
         Action::Call { id, input } => {
             let args = if input == "-" {
@@ -272,8 +289,12 @@ fn main() -> Result<()> {
                 return output::capture(&root, &bytes[..])?.print(false, io::stdout());
             }
         }
-        Action::Search { query, limit } => {
-            let hits = catalog::preview(&db, &query, limit)?;
+        Action::Search {
+            query,
+            limit,
+            filter,
+        } => {
+            let hits = catalog::preview(&db, &query, limit, filter.scope()?)?;
             if limit > 0 {
                 review::record(
                     &root,

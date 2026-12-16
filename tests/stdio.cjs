@@ -14,6 +14,10 @@ createInterface({input:process.stdin}).on("line", line => {
       result = params?.cursor ? {tools:[existsSync(state) ? echo : {...echo,name:"other"}]} : {tools:[echo],nextCursor:"second"};
       break;
     case "tools/call":
+      if (params.arguments.text === "fixture-error") {
+        result = {isError:true, content:[{type:"text", text:"synthetic failure"}]};
+        break;
+      }
       result = {content:[{type:"text", text:process.env.UTH_API_TOKEN ? "unexpected token" : params.arguments.text === "test-process" ? String(process.pid) : params.arguments.text}]};
       break;
     default: throw Error(method);

@@ -116,6 +116,14 @@ def report(history, end, ollama=None):
                      f"development-workflow {u['workflow']}).")
     else:
         lines.append("- UTH · Tam haftalık sayaç verisi yok.")
+    servers = u.get("mcp_servers", {})
+    if servers:
+        lines += ["", "## UTH üzerinden gözlenen MCP çağrıları",
+                  "", "| Sunucu | Çağrı | Hata | Hata oranı |", "|---|---:|---:|---:|"]
+        for name, stats in sorted(servers.items(), key=lambda item: (-item[1]["calls"], item[0])):
+            calls, errors = stats["calls"], stats["errors"]
+            lines.append(f"| `{name}` | {calls} | {errors} | %{100*errors/calls:.1f} |")
+        lines += ["", "Yalnızca sayaç açıkken UTH üzerinden tamamlanan çağrılar dahildir."]
     lines += ["", "| Ölçüm | Önceki hafta | Bu hafta |", "|---|---:|---:|"]
     decisions = {}
     for date in sorted(weeks):

@@ -268,16 +268,21 @@ pub async fn call(root: &Path, db: &Connection, id: &str, input: Value) -> Resul
     let name = entry["tool"]["name"]
         .as_str()
         .context("Expected a registered MCP tool")?;
-    let argv = load(db, entry["location"].as_str().unwrap())?;
+    let server = entry["location"].as_str().unwrap();
+    let argv = load(db, server)?;
     let Value::Object(args) = input else {
         anyhow::bail!("Tool arguments must be a JSON object")
     };
     let req = CallToolRequestParams::new(name.to_string()).with_arguments(args);
-    {
-        let server = entry["location"].as_str().unwrap();
-        if has_session(db, server)? {
-            return crate::session::call(root, server, &argv, req).await;
-        }
-    }
-    exchange(root, &argv, Some(req)).await
+    let result = if has_session(db, server)? {
+        crate::session::call(root, server, &argv, req).await
+    } else {
+        exchange(root, &argv, Some(req)).await
+    };
+    let failed = match &result {
+        Ok(v) => v["isError"] == true,
+        Err(_) => true,
+    };
+    crate::review::record(root, crate::review::Event::Mcp { server, failed });
+    result
 }

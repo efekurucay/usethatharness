@@ -46,6 +46,13 @@ class Digest(unittest.TestCase):
         old["decisions"]["codex-errors"]["state"] = "dismissed"
         self.assertNotIn("**codex-errors**", review.report([old, row], row["end"]))
 
+    def test_server_counts_with_partial_coverage(self):
+        row = week("2025-02-09")
+        row["uth"]["mcp_servers"] = {"demo__two": {"calls": 4, "errors": 1}}
+        text = review.report([row], row["end"])
+        self.assertIn("demo__two", text)
+        self.assertIn("%25.0", text)
+
     def test_one_notification_per_week(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

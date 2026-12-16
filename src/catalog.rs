@@ -125,8 +125,42 @@ pub fn get(db: &Connection, id: &str) -> Result<Value> {
         .with_context(|| format!("Unknown capability {id}"))
 }
 pub fn list(db: &Connection) -> Result<Vec<Value>> {
-    let mut s = db.prepare("SELECT * FROM items ORDER BY id")?;
-    Ok(s.query_map([], entry)?.collect::<rusqlite::Result<_>>()?)
+    Scope::default().list(db)
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Scope<'a> {
+    kind: Option<&'a str>,
+    server: Option<&'a str>,
+}
+
+impl<'a> Scope<'a> {
+    pub fn new(kind: Option<&'a str>, server: Option<&'a str>) -> Result<Self> {
+        ensure!(
+            matches!(kind, None | Some("skill" | "command" | "mcp")),
+            "Expected skill, command or mcp"
+        );
+        if let Some(name) = server {
+            ensure!(
+                !name.is_empty() && kind.is_none_or(|k| k == "mcp"),
+                "A server filter requires a name and MCP tools"
+            );
+            return Ok(Self {
+                kind: Some("mcp"),
+                server,
+            });
+        }
+        Ok(Self { kind, server })
+    }
+
+    pub fn list(self, db: &Connection) -> Result<Vec<Value>> {
+        let mut s = db.prepare(
+            "SELECT * FROM items WHERE (?1 IS NULL OR kind=?1)
+            AND (?2 IS NULL OR location=?2) ORDER BY id",
+        )?;
+        Ok(s.query_map(params![self.kind, self.server], entry)?
+            .collect::<rusqlite::Result<_>>()?)
+    }
 }
 // A single fragment of a compound ID can be incidental in a multi-word query.
 fn relevant(terms: &[String], id: &str, desc: &str) -> bool {
@@ -151,7 +185,7 @@ fn relevant(terms: &[String], id: &str, desc: &str) -> bool {
     false
 }
 
-fn ranked(db: &Connection, q: &str, n: usize) -> Result<Vec<Value>> {
+fn ranked(db: &Connection, q: &str, n: usize, scope: Scope<'_>) -> Result<Vec<Value>> {
     let terms: Vec<_> = q
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| !s.is_empty())
@@ -166,7 +200,7 @@ fn ranked(db: &Connection, q: &str, n: usize) -> Result<Vec<Value>> {
         .collect::<Vec<_>>()
         .join(" OR ");
     let mut stmt = db.prepare(
-        "SELECT * FROM items WHERE items MATCH ?1
+        "SELECT * FROM items WHERE items MATCH ?1 AND (?4 IS NULL OR kind=?4) AND (?5 IS NULL OR location=?5)
          ORDER BY (id=?2 COLLATE NOCASE) DESC,bm25(items,8,1),id LIMIT ?3",
     )?;
     let mut found = Vec::new();
@@ -178,7 +212,9 @@ fn ranked(db: &Connection, q: &str, n: usize) -> Result<Vec<Value>> {
                 n.saturating_mul(8)
             } else {
                 n
-            }
+            },
+            scope.kind,
+            scope.server
         ],
         entry,
     )? {
@@ -197,7 +233,7 @@ fn ranked(db: &Connection, q: &str, n: usize) -> Result<Vec<Value>> {
     }
     if found.len() < n {
         let mut suggestions = vec![];
-        for e in list(db)? {
+        for e in scope.list(db)? {
             if found.iter().any(|x| x["id"] == e["id"]) {
                 continue;
             }
@@ -239,15 +275,15 @@ pub fn alternatives(q: &str) -> Result<Vec<String>> {
 }
 
 // Give each distinct phrase a turn before considering the next rank.
-pub fn search(db: &Connection, q: &str, n: usize) -> Result<Vec<Value>> {
+pub fn search(db: &Connection, q: &str, n: usize, scope: Scope<'_>) -> Result<Vec<Value>> {
     let parts = alternatives(q)?;
     if parts.len() == 1 {
-        return ranked(db, &parts[0], n);
+        return ranked(db, &parts[0], n, scope);
     }
     let mut out = Vec::new();
     let mut lists = Vec::new();
     for part in &parts {
-        let mut rows = std::collections::VecDeque::from(ranked(db, part, n)?);
+        let mut rows = std::collections::VecDeque::from(ranked(db, part, n, scope)?);
         if rows
             .front()
             .is_some_and(|r| r["id"].as_str().unwrap().eq_ignore_ascii_case(part))
@@ -317,8 +353,8 @@ pub fn search(db: &Connection, q: &str, n: usize) -> Result<Vec<Value>> {
     }
 }
 
-pub fn preview(db: &Connection, query: &str, limit: usize) -> Result<Value> {
-    let mut entries = search(db, query, limit)?;
+pub fn preview(db: &Connection, query: &str, limit: usize, scope: Scope<'_>) -> Result<Value> {
+    let mut entries = search(db, query, limit, scope)?;
     for entry in &mut entries {
         entry.as_object_mut().unwrap().remove("location");
         entry["description"] = json!(

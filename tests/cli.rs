@@ -257,12 +257,16 @@ fn terminal() {
 
 impl Case {
     fn register(&self) {
+        self.register_as("demo");
+    }
+
+    fn register_as(&self, name: &str) {
         let node = node_path();
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/stdio.cjs");
         let output = self.call(&[
             "mcp",
             "add",
-            "demo",
+            name,
             &node,
             fixture.to_str().unwrap(),
             self.0.join("duplicate").to_str().unwrap(),
@@ -270,6 +274,81 @@ impl Case {
         assert_eq!(output["tools"], 2);
     }
 }
+#[test]
+fn scoped_discovery_and_server_outcomes() {
+    let c = Case::new("scoped");
+    c.register();
+    c.register_as("demo__two");
+    c.skill("skills", "echo");
+    c.call(&["index", "skills"]);
+    let found = c.call(&[
+        "search",
+        "demo.echo|echo",
+        "--server",
+        "demo__two",
+        "--limit",
+        "1",
+    ]);
+    assert_eq!(found[0]["id"], "demo__two.echo");
+    assert!(found[0].get("location").is_none());
+    assert_eq!(
+        c.call(&["list", "--server", "demo__two"])
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        c.call(&["search", "echo", "--kind", "skill"])[0]["id"],
+        "web-perf"
+    );
+    assert_eq!(
+        c.call(&["search", "web-perf", "--kind", "mcp"]),
+        serde_json::json!([])
+    );
+    assert_eq!(
+        c.call(&["search", "echo", "--server", "unknown"]),
+        serde_json::json!([])
+    );
+    assert!(
+        !c.cmd()
+            .args(["list", "--kind", "command", "--server", "demo"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    c.call(&["call", "demo.echo", r#"{"text":"untracked"}"#]);
+    c.call(&["review", "enable"]);
+    c.call(&["call", "demo.echo", r#"{"text":"unique-private-payload"}"#]);
+    c.call(&["call", "demo__two.echo", r#"{"text":"ok"}"#]);
+    assert_eq!(
+        c.call(&["call", "demo__two.echo", r#"{"text":"fixture-error"}"#])["isError"],
+        true
+    );
+    c.call(&["review", "disable"]);
+    c.call(&["call", "demo.echo", r#"{"text":"untracked"}"#]);
+    let tomorrow = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
+        .date_naive()
+        .succ_opt()
+        .unwrap()
+        .to_string();
+    let out = c
+        .cmd()
+        .env("CODEX_HOME", c.0.join("empty"))
+        .env("CLAUDE_CONFIG_DIR", c.0.join("empty"))
+        .args(["review", "run", "--end", &tomorrow])
+        .output()
+        .unwrap();
+    let snapshot: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        snapshot["uth"]["mcp_servers"],
+        serde_json::json!({"demo":{"calls":1,"errors":0},"demo__two":{"calls":2,"errors":1}})
+    );
+    let db = fs::read(c.0.join(".uth/reviews/weekly.db")).unwrap();
+    assert!(!String::from_utf8_lossy(&db).contains("unique-private-payload"));
+}
+
 #[test]
 fn mcp_roundtrip() {
     let c = Case::new("mcp");
@@ -381,6 +460,18 @@ fn rest_loopback() {
         "web-perf"
     );
     s.request("/v1/search?q=a&limit=0", TOKEN, "", 400);
+    s.request("/v1/search?q=echo&kind=skill&server=demo", TOKEN, "", 400);
+    assert_eq!(
+        s.request("/v1/search?q=echo&server=demo", TOKEN, "", 200)[0]["id"],
+        "demo.echo"
+    );
+    assert_eq!(
+        s.request("/v1/capabilities?kind=skill", TOKEN, "", 200)
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
     assert!(
         s.request("/v1/skills/web-perf/content", TOKEN, "", 200)["content"]
             .as_str()

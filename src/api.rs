@@ -57,10 +57,19 @@ impl Api {
         }
         let db = catalog::open(&self.root)?;
         let route = req.uri().path();
+        let params: std::collections::HashMap<_, _> =
+            form_urlencoded::parse(req.uri().query().unwrap_or("").as_bytes()).collect();
+        let scope = || {
+            catalog::Scope::new(
+                params.get("kind").map(|v| v.as_ref()),
+                params.get("server").map(|v| v.as_ref()),
+            )
+        };
         match (req.method().as_str(), route) {
             ("GET", "/v1/search") => {
-                let params: std::collections::HashMap<_, _> =
-                    form_urlencoded::parse(req.uri().query().unwrap_or("").as_bytes()).collect();
+                let Ok(scope) = scope() else {
+                    return Ok(error(400, "Invalid kind or server filter"));
+                };
                 let Some(q) = params.get("q") else {
                     return Ok(error(400, "Missing q"));
                 };
@@ -73,10 +82,13 @@ impl Api {
                 if q.len() > 1024 || catalog::alternatives(q).is_err() {
                     return Ok(error(400, "Invalid query"));
                 }
-                Ok(reply(200, catalog::preview(&db, q, n)?))
+                Ok(reply(200, catalog::preview(&db, q, n, scope)?))
             }
             ("GET", "/v1/capabilities") => {
-                let mut entries = catalog::list(&db)?;
+                let Ok(scope) = scope() else {
+                    return Ok(error(400, "Invalid kind or server filter"));
+                };
+                let mut entries = scope.list(&db)?;
                 for e in &mut entries {
                     e.as_object_mut().unwrap().remove("location");
                 }
