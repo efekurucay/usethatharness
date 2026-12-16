@@ -1,0 +1,68 @@
+import datetime as dt
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("review", Path(__file__).resolve().parents[1] / "scripts/weekly_review.py")
+review = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(review)
+
+
+def week(end, errors=1):
+    return dict(start=str(dt.date.fromisoformat(end) - review.WEEK), end=end,
+                codex=dict(source_available=True, tool_errors=errors, tool_calls=100,
+                           tool_results=100, sessions=3, user_turns=4, token_samples=0,
+                           compactions=0, repeated_tool_errors=0, malformed_lines=0),
+                claude=dict(source_available=False), uth=dict(complete=False))
+
+
+class Digest(unittest.TestCase):
+    def test_cannot_infer_change_from_missing_or_partial_data(self):
+        row = week("2025-02-09", 22)
+        previous = week("2025-02-02")
+        for weeks in [[row], [row, week("2025-01-26")]]:
+            self.assertNotIn("**codex-errors**", review.report(weeks, row["end"]))
+        previous["codex"]["malformed_lines"] = 1
+        self.assertNotIn("**codex-errors**", review.report([previous, row], row["end"]))
+
+    def test_fallback_and_decision(self):
+        row, old = week("2025-02-09", 22), week("2025-02-02")
+        with patch.object(review, "rank", side_effect=OSError):
+            self.assertIn("**codex-errors**", review.report([old, row], row["end"], "missing"))
+        old["decisions"] = {"codex-errors": dict(date="2025-02-03", state="applied")}
+        text = review.report([old, row], row["end"])
+        self.assertIn("bekleniyor", text)
+        self.assertNotIn("**codex-errors**", text)
+        text = review.report([old, row, week("2025-02-16", 4)], "2025-02-16")
+        self.assertIn("%1.00 (1/100) → %4.00 (4/100)", text)
+
+    def test_watch_does_not_hide_later_regressions(self):
+        row, old = week("2025-02-16", 22), week("2025-02-09")
+        old["decisions"] = {"codex-errors": dict(date="2025-02-08", state="watch")}
+        self.assertIn("**codex-errors**", review.report([old, row], row["end"]))
+        old["decisions"]["codex-errors"]["state"] = "dismissed"
+        self.assertNotIn("**codex-errors**", review.report([old, row], row["end"]))
+
+    def test_one_notification_per_week(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "reviews").mkdir()
+            args = SimpleNamespace(home=folder, end=dt.date(2025, 2, 9), scheduled=True,
+                                   ollama=None, uth="uth")
+            with patch.object(review.subprocess, "check_output", return_value=b"[]"), \
+                 patch.object(review, "report", return_value="ok"), \
+                 patch.object(review.subprocess, "run") as notify:
+                with patch.object(review.subprocess, "run", side_effect=OSError):
+                    with self.assertRaises(OSError):
+                        review.run(args)
+                review.run(args)
+                review.run(args)
+                notify.assert_called_once()
+            self.assertEqual((folder / "reviews/latest.md").read_text(), "ok")
+
+
+if __name__ == "__main__":
+    unittest.main()

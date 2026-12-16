@@ -98,6 +98,27 @@ fn discovers_skills_and_keeps_existing_ids_and_project_docs() {
 }
 
 #[test]
+fn portable_skills_are_discoverable_from_a_clean_home() {
+    let home = Home::new("portable");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skills");
+    home.run(&["setup", "--skills", root.to_str().unwrap()]);
+    for (query, id) in [
+        ("weekly coding review", "weekly-review"),
+        ("harness audit", "harness-audit"),
+        ("verification gaps", "harness-audit"),
+        ("vertical slice", "development-workflow"),
+        ("performance engineering", "performance-engineering"),
+        ("query fanout", "performance-engineering"),
+        ("typing delay", "performance-engineering"),
+    ] {
+        let results = home.run(&["search", query]);
+        assert_eq!(results[0]["id"], id, "{query}: {results}");
+        let source = fs::read_to_string(root.join(id).join("SKILL.md")).unwrap();
+        assert_eq!(home.run(&["show", id]), source);
+    }
+}
+
+#[test]
 fn agent_setup_is_explicit_and_repeatable() {
     let home = Home::new("agents");
     let codex = home.0.join(".codex/AGENTS.md");

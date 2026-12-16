@@ -13,6 +13,12 @@ Follow the user's scope and the repository's instructions first. Reuse project p
 - **Standard** — state the expected outcome and affected files. Reproduce or define a test. Check sources, implement a vertical slice and verify.
 - **Architectural** — shared contract, authorization, durable data, concurrent transitions or cross-repo effects. Resolve design choices before editing. A one-line access rule can qualify.
 
+For standard and architectural changes, name the observable result and the evidence that would distinguish success from the failure before editing. Check the affected path directly, including state or side effects where relevant. If only a proxy such as a build is available, report the unverified behavior.
+
+## Check risks as they appear
+
+At any task size, use `harness-audit` automatically for recurring failures, misleading green checks or an untestable change. Trace the gap locally, then continue the task. For changes involving fanout, cache freshness or latency-sensitive interactions, use `performance-engineering` to select a cost and correctness check. Reuse loaded guidance. If unavailable, check directly. Skip unrelated checks.
+
 ## Research and decide
 
 Ask neutral questions of the code first. Which component owns the behavior? Which callers and tests rely on it? Where can it fail? Keep observed facts separate from proposals.
@@ -26,6 +32,7 @@ For architectural work, present consequential alternatives and a recommendation 
 1. Deliver one testable behavior through the necessary layers. Check the smallest relevant test and inspect the diff against the approved contract. Expand tests to affected callers. Keep project operations in project tools.
 2. For significant risk use an independent fresh reviewer when permitted. Supply intent, constraints, diff and test entry points without the author's conclusions. Otherwise self-review and disclose any unmet independent review requirement.
 3. Require a location, triggering case and consequence for each finding. Verify in source or reproduce before fixing. Search for the same failure class across the affected paths. Review the delta and its callers after each fix.
+   For recurring failures, trace the example or API that encourages the mistake. Prefer a narrow type, API or regression check over another reminder. Flag broader prevention separately when outside scope.
 4. Stop after two unsuccessful correction rounds for the same issue. Report evidence, residual risk and the smallest decision needed. Never repeat side effects blindly. Invalidate checks affected by edits. Report skipped checks explicitly.
 
 ## Close or resume

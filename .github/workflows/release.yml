@@ -4,7 +4,7 @@ on:
   push:
     tags: ['v*']
     branches: [main]
-    paths: ['src/**', 'tests/**', 'Cargo.*', '.github/workflows/release.yml']
+    paths: ['src/**', 'tests/**', 'skills/**', 'scripts/weekly_review.py', 'scripts/install-weekly-review.sh', 'AGENT-INSTRUCTIONS.md', 'Cargo.*', '.github/workflows/release.yml']
 
 permissions:
   contents: read
@@ -38,6 +38,11 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y libdbus-1-dev libssl-dev gnome-keyring dbus-x11
+      - name: Check local weekly review
+        if: matrix.platform == 'macos-arm64'
+        run: |
+          sh -n scripts/install-weekly-review.sh
+          python3 -B tests/weekly_review.py
       - name: Set up native Rust
         run: |
           rustup toolchain install stable --profile minimal

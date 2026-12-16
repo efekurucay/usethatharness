@@ -5,6 +5,7 @@ mod mcp;
 mod memory;
 mod output;
 mod relations;
+mod review;
 mod session;
 mod setup;
 mod vault;
@@ -37,6 +38,9 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Local weekly coding activity, feedback and discovery counters.
+    #[command(subcommand)]
+    Review(review::Action),
     /// Discover local skills and optionally configure agents and project docs.
     Setup(setup::Args),
     /// Use named system credential entries scoped to a folder or globally.
@@ -222,6 +226,9 @@ fn main() -> Result<()> {
         .or_else(|| env::var_os("UTH_HOME").map(PathBuf::from))
         .or_else(|| env::home_dir().map(|home| home.join(".local/share/usethatharness")))
         .context("Set UTH_HOME to a private local directory")?;
+    if let Action::Review(action) = a.action {
+        return review::handle(&root, action, a.json);
+    }
     if let Action::Vault(args) = a.action {
         return vault::handle(&root, args);
     }
@@ -267,6 +274,12 @@ fn main() -> Result<()> {
         }
         Action::Search { query, limit } => {
             let hits = catalog::preview(&db, &query, limit)?;
+            if limit > 0 {
+                review::record(
+                    &root,
+                    review::Event::Search(hits.as_array().is_some_and(Vec::is_empty)),
+                );
+            }
             if !a.json && hits.as_array().is_some_and(Vec::is_empty) {
                 println!(
                     "No results. Retry once with short English synonyms separated by |. Omit generic words."
@@ -309,6 +322,7 @@ fn main() -> Result<()> {
             let e = catalog::get(&db, &id)?;
             ensure!(e["kind"] == "skill", "Use describe for commands");
             let s = fs::read_to_string(e["location"].as_str().unwrap())?;
+            review::record(&root, review::Event::Read(&id));
             if !a.json {
                 print!("{s}");
                 return Ok(());
@@ -400,7 +414,7 @@ fn main() -> Result<()> {
             }
             std::process::exit(child.wait()?.code().unwrap_or(1))
         }
-        Action::Vault(_) => unreachable!(),
+        Action::Vault(_) | Action::Review(_) => unreachable!(),
         Action::Ui => return ui(&db),
         Action::Output(_) | Action::Memory(_) | Action::Serve(_) => unreachable!(),
     };
