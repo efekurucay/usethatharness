@@ -15,7 +15,8 @@ const examples = {
   wiki: [
     "$ uth docs index wiki","  18 files indexed",
     "$ uth docs search 'release owner|deploy'","  wiki/release.md:24\n  The on-call engineer signs off on releases.",
-    "Search indexed Markdown from the project directory. Check the source line before using a result."
+    "$ uth docs related wiki/release.md --review","  ADR-012 amends the approval rule.",
+    "Check the cited clause and any amendments. For shared_scope results, verify the rule against the active checkout."
   ],
   vault: [
     "$ cd projects/store","$ uth vault which SERVICE_KEY",

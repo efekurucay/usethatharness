@@ -850,6 +850,42 @@ fn compound_name_across_alternatives() {
 }
 
 #[test]
+fn docs_mark_only_cross_checkout_hits_under_one_index() {
+    let c = Case::new("checkout-scope");
+    for dir in ["app/.git", "app/src", "app/wiki", "manual/.git"] {
+        fs::create_dir_all(c.0.join(dir)).unwrap();
+    }
+    fs::write(
+        c.0.join("app/wiki/local.md"),
+        "quota [rule](../../manual/rule.md)",
+    )
+    .unwrap();
+    fs::write(c.0.join("manual/rule.md"), "quota").unwrap();
+    let scope = c.call(&["docs", "index", "app/wiki", "manual"])["scope"].clone();
+    let hits = c.call(&["docs", "--folder", "app/src", "search", "quota"]);
+    assert_eq!(hits.as_array().unwrap().len(), 2);
+    for hit in hits.as_array().unwrap() {
+        if hit["file"].as_str().unwrap().ends_with("rule.md") {
+            assert_eq!(hit["shared_scope"], scope);
+        } else {
+            assert!(hit.get("shared_scope").is_none());
+        }
+    }
+    let related = c.call(&[
+        "docs",
+        "--folder",
+        "app/src",
+        "related",
+        "app/wiki/local.md",
+        "--review",
+    ]);
+    assert_eq!(related[0]["shared_scope"], scope);
+    let local = c.call(&["docs", "--folder", "manual", "related", "app/wiki/local.md"]);
+    assert_eq!(local[0]["direction"], "out");
+    assert!(local[0].get("shared_scope").is_none());
+}
+
+#[test]
 fn docs_follow_linked_worktrees_with_local_precedence() {
     let c = Case::new("linked");
     let meta = c.0.join("main/repo/.git/worktrees/topic");
@@ -939,4 +975,165 @@ fn docs_decisions_links_and_drift() {
     );
     c.call(&["docs", "refresh"]);
     assert_eq!(c.call(&["docs", "check"])["clean"], true);
+}
+
+#[test]
+fn decision_notices_are_scoped_cited_and_checked_for_drift() {
+    let c = Case::new("decision-notices");
+    let wiki = c.0.join("wiki");
+    fs::create_dir(&wiki).unwrap();
+    for (name, body) in [
+        ("ADR-001.md", "Status: Accepted\noriginal-policy\nADR-002"),
+        ("ADR-002.md", "Status: Accepted\nSee ADR-001"),
+        (
+            "ADR-003.md",
+            "See ADR-001\n- Status: Proposed\n- Supersedes: [first](ADR-001.md)",
+        ),
+        (
+            "ADR-004.md",
+            "**Status:** Accepted. Amends ADR-001 item 2. Item 3 amended by ADR-002.",
+        ),
+        (
+            "ADR-005.md",
+            "Status: Accepted\n```\nSupersedes: ADR-001\n```",
+        ),
+        ("notes.md", "Supersedes: ADR-001"),
+    ] {
+        fs::write(wiki.join(name), body).unwrap();
+    }
+    c.call(&["docs", "index", "wiki"]);
+    let search = ["docs", "search", "original-policy"];
+    let hits = c.call(&search);
+    assert_eq!(hits[0]["decision_status"], "Accepted");
+    assert_eq!(hits[0]["indexed_notices"], 2);
+    let normal = c.call(&["docs", "related", "wiki/ADR-001.md", "--limit", "1"]);
+    assert_eq!(normal[0]["direction"], "out");
+    assert!(normal[0].get("relation").is_none());
+    let related = ["docs", "related", "wiki/ADR-001.md", "--review"];
+    let notices = c.call(&related);
+    assert_eq!(notices[0]["source_line"], 3);
+    assert_eq!(notices[0]["decision_status"], "Proposed");
+    assert_eq!(notices[0]["relation"], "supersedes");
+    assert_eq!(notices[1]["relation"], "amends");
+    assert!(notices[1]["text"].as_str().unwrap().contains("item 2"));
+    let first = c.call(&[
+        "docs",
+        "related",
+        "wiki/ADR-001.md",
+        "--review",
+        "--limit",
+        "1",
+    ]);
+    assert_eq!(first[0]["direction"], "in");
+    assert_eq!(first[0]["source_line"], 3);
+    assert!(first[0]["file"].as_str().unwrap().ends_with("ADR-003.md"));
+    fs::write(wiki.join("ADR-003.md"), "Status: Withdrawn").unwrap();
+    let fail = c.cmd().args(related).output().unwrap();
+    assert!(!fail.status.success());
+    assert!(String::from_utf8_lossy(&fail.stderr).contains("refresh"));
+    c.call(&["docs", "refresh"]);
+    assert_eq!(c.call(&search)[0]["indexed_notices"], 1);
+}
+
+#[test]
+fn decision_notices_follow_explicit_clauses_without_spreading_to_neighbors() {
+    let c = Case::new("decision-clauses");
+    let wiki = c.0.join("wiki");
+    fs::create_dir(&wiki).unwrap();
+    for id in ["001", "002", "003"] {
+        fs::write(wiki.join(format!("ADR-{id}.md")), "Status: Accepted").unwrap();
+    }
+    let body = format!(
+        "Status: Accepted\n{}This supersedes [first](ADR-001.md) and\n[second](ADR-002.md). [third](ADR-003.md) still applies.",
+        "\n".repeat(22)
+    );
+    fs::write(wiki.join("ADR-004.md"), body).unwrap();
+    fs::write(
+        wiki.join("ADR-005.md"),
+        "Status: Accepted\nThis supersedes ADR-001's mobile half. ADR-003 remains.",
+    )
+    .unwrap();
+    fs::write(
+        wiki.join("ADR-006.md"),
+        "- **Supersedes:** [first](ADR-001.md), and the tenant half of\n  [second](ADR-002.md)",
+    )
+    .unwrap();
+    fs::write(wiki.join("ADR-007.md"), "This refines, not supersedes, ADR-003.\n~~~md\nThis supersedes ADR-003.\n~~~\nThis supersedes ADR-001 and not ADR-003.").unwrap();
+    c.call(&["docs", "index", "wiki"]);
+    let review = |file: &str| {
+        c.call(&["docs", "related", file, "--review", "--limit", "20"])
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row.get("relation").is_some())
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(review("wiki/ADR-001.md").len(), 4);
+    let second = review("wiki/ADR-002.md");
+    assert_eq!(second.len(), 2);
+    assert!(
+        second
+            .iter()
+            .all(|row| row["text"].as_str().unwrap().contains("ADR-002.md"))
+    );
+    assert!(second.iter().any(|row| row["source_line"] == 24));
+    assert!(review("wiki/ADR-003.md").is_empty());
+}
+
+#[test]
+fn decision_notices_resume_after_matching_or_longer_fences() {
+    let c = Case::new("decision-fences");
+    let wiki = c.0.join("wiki");
+    fs::create_dir(&wiki).unwrap();
+    fs::write(wiki.join("ADR-001.md"), "Status: Accepted").unwrap();
+    fs::write(
+        wiki.join("ADR-002.md"),
+        "~~~~md\n~~~\n````\nAmends: ADR-001\n~~~~~\nThis supersedes ADR-001.",
+    )
+    .unwrap();
+    c.call(&["docs", "index", "wiki"]);
+    let edges = c.call(&["docs", "related", "wiki/ADR-001.md", "--review"]);
+    assert_eq!(edges[0]["relation"], "supersedes");
+    assert_eq!(edges[0]["source_line"], 6);
+}
+
+#[test]
+fn decision_notices_do_not_guess_ambiguous_ids_or_hide_overflow() {
+    let c = Case::new("decision-scope");
+    let wiki = c.0.join("wiki");
+    fs::create_dir_all(wiki.join("other")).unwrap();
+    fs::write(
+        wiki.join("ADR-001.md"),
+        "# scopeprobe\nfirst\n# scopeprobe\nsecond",
+    )
+    .unwrap();
+    fs::write(wiki.join("other/ADR-001.md"), "elsewhereprobe").unwrap();
+    fs::write(wiki.join("ADR-002.md"), "Amends ADR-001").unwrap();
+    for n in 3..=6 {
+        fs::write(
+            wiki.join(format!("ADR-00{n}.md")),
+            "Amends: [spec](ADR-001.md)",
+        )
+        .unwrap();
+    }
+    c.call(&["docs", "index", "wiki"]);
+    let hits = c.call(&["docs", "search", "scopeprobe"]);
+    assert_eq!(hits.as_array().unwrap().len(), 2);
+    for hit in hits.as_array().unwrap() {
+        assert_eq!(hit["indexed_notices"], 4);
+    }
+    let notices = c.call(&[
+        "docs",
+        "related",
+        "wiki/ADR-001.md",
+        "--review",
+        "--limit",
+        "2",
+    ]);
+    assert_eq!(notices.as_array().unwrap().len(), 2);
+    assert!(notices[0]["file"].as_str().unwrap().ends_with("ADR-003.md"));
+    assert!(notices[0]["decision_status"].is_null());
+    let other = c.call(&["docs", "search", "elsewhereprobe"]);
+    assert!(other[0].get("indexed_notices").is_none());
 }

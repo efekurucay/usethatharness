@@ -38,6 +38,9 @@ enum Action {
     /// Show direct Markdown references, ADRs and backlinks.
     Related {
         file: PathBuf,
+        /// Prioritize incoming ADR amendments and show their source statements.
+        #[arg(long)]
+        review: bool,
         #[arg(long, default_value_t = 6)]
         limit: usize,
     },
@@ -110,6 +113,14 @@ fn resolve(base: &Path, dir: &Path) -> Option<PathBuf> {
     None
 }
 
+// One index may cover sibling checkouts. Anything at or above its root is shared
+// by both paths, so only closer Git markers can distinguish them.
+fn checkout_below<'a>(dir: &'a Path, scope: &Path) -> Option<&'a Path> {
+    dir.ancestors()
+        .take_while(|p| *p != scope)
+        .find(|p| p.join(".git").exists())
+}
+
 fn inventory(roots: &[PathBuf], scope: &Path) -> Result<Vec<PathBuf>> {
     let mut files = vec![];
     for root in roots {
@@ -130,10 +141,11 @@ fn build(db: &mut Connection, roots: Vec<PathBuf>, scope: &Path) -> Result<Value
     let tx = db.transaction()?;
     tx.execute_batch(
         "DROP TABLE IF EXISTS passages; DROP TABLE IF EXISTS sources;
-    DROP TABLE IF EXISTS documents; DROP TABLE IF EXISTS links;
+    DROP TABLE IF EXISTS notices; DROP TABLE IF EXISTS documents; DROP TABLE IF EXISTS links;
     CREATE TABLE documents(file TEXT PRIMARY KEY,digest BLOB,decision TEXT);
     CREATE TABLE links(src TEXT,dst TEXT,line INTEGER,PRIMARY KEY(src,dst));
     CREATE INDEX backlinks ON links(dst);
+    CREATE TABLE notices(dst TEXT,src TEXT,line INTEGER,relation TEXT,PRIMARY KEY(dst,src));
     CREATE VIRTUAL TABLE passages USING fts5(title,body,content='');
     CREATE TABLE sources(id INTEGER PRIMARY KEY,file TEXT,line INTEGER,digest BLOB);
     CREATE TABLE IF NOT EXISTS config(roots TEXT); DELETE FROM config;",
@@ -220,20 +232,29 @@ pub fn handle(base: &Path, args: Docs) -> Result<Value> {
     let mut db = Connection::open(db_path(base, scope))?;
     let raw: String = db.query_row("SELECT roots FROM config", [], |r| r.get(0))?;
     let roots: Vec<PathBuf> = serde_json::from_str(&raw)?;
-    let graph = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='documents')",
+    let (graph, notices): (bool, bool) = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='documents'),
+                EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='notices')",
         [],
-        |r| r.get::<_, bool>(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    match args.action {
+    let mut result = match args.action {
         Action::Check => {
             ensure!(graph, "Run uth docs refresh to index document links");
             crate::relations::check(&db, inventory(&roots, scope)?)
         }
-        Action::Related { file, limit } => {
+        Action::Related {
+            file,
+            limit,
+            review,
+        } => {
             ensure!(graph, "Run uth docs refresh to index document links");
             ensure!((1..=20).contains(&limit), "Use a limit of 1 to 20");
-            crate::relations::related(&db, &file.canonicalize()?, limit)
+            ensure!(
+                !review || notices,
+                "Run uth docs refresh to index decision notices"
+            );
+            crate::relations::related(&db, &file.canonicalize()?, limit, review)
         }
         Action::Info => Ok(
             json!({"scope":scope,"roots":roots,"passages":db.query_row("SELECT count(*) FROM sources",[],|r|r.get::<_,usize>(0))?}),
@@ -290,24 +311,27 @@ pub fn handle(base: &Path, args: Docs) -> Result<Value> {
                     .min()
                     .map(|pos| lower[..pos].chars().count().saturating_sub(90))
                     .unwrap_or(0);
-                let mut hit = json!({"file":file,"line":line,"excerpt":excerpt.chars().skip(start).take(640).collect::<String>()});
-                if graph {
-                    let decision: Option<String> = db.query_row(
-                        "SELECT decision FROM documents WHERE file=?",
-                        [file.to_str()],
-                        |r| r.get(0),
-                    )?;
-                    if let Some(value) = decision {
-                        hit["decision_status"] = json!(value);
-                    }
-                }
-                if !dir.starts_with(scope) {
-                    hit["shared_scope"] = json!(scope);
-                }
+                let hit = json!({"file":file,"line":line,"excerpt":excerpt.chars().skip(start).take(640).collect::<String>()});
                 hits.push(hit);
+            }
+            if graph {
+                crate::relations::attach_decisions(&db, &mut hits, notices)?;
             }
             Ok(Value::Array(hits))
         }
         _ => unreachable!(),
+    }?;
+    if let Value::Array(hits) = &mut result {
+        let inherited = !dir.starts_with(scope);
+        let active = checkout_below(&dir, scope);
+        for hit in hits {
+            let folder = Path::new(hit["file"].as_str().context("Invalid document path")?)
+                .parent()
+                .context("Missing document folder")?;
+            if inherited || checkout_below(folder, scope) != active {
+                hit["shared_scope"] = json!(scope);
+            }
+        }
     }
+    Ok(result)
 }

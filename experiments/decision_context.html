@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UTH · Hangi bilgiyi unutabiliriz?</title>
+<style>
+@font-face{font-family:Manrope;src:url(../docs/fonts/manrope.woff2);font-weight:200 800}
+@font-face{font-family:Plex;src:url(../docs/fonts/mono.woff2)}
+*{box-sizing:border-box}
+:root{--ink:#161920;--blue:#4335bd;--muted:#565768;--line:#dedde7;--pale:#efedff}
+body{margin:0;background:radial-gradient(ellipse 700px 350px at 78% 0,#eeecff,transparent),#fdfdfc;color:var(--ink);font:500 16px/1.55 Manrope,sans-serif}
+main{width:min(92%,1000px);margin:auto;padding-bottom:70px}
+header,nav,.row,.cols,.out,.legend{display:flex;align-items:center;gap:12px;justify-content:space-between}
+header{padding:26px 0 16px;border-bottom:1px solid var(--line)}
+header img{height:31px;background:#1c2037;padding:5px;border-radius:9px}header b{display:flex;gap:12px;align-items:center}
+small,.tag,dt{font:13px/1.6 Plex,monospace;color:var(--muted)}
+.tag{color:var(--blue);text-transform:uppercase;letter-spacing:.07em}
+h1,h2,h3,p,dd{margin:0}
+h1{font-size:clamp(34px,5.8vw,62px);line-height:1.07;letter-spacing:-.05em;margin:14px 0 18px}
+h2{font-size:clamp(23px,3vw,32px);letter-spacing:-.03em;line-height:1.2;margin:10px 0 14px}
+h3{font-size:20px;letter-spacing:-.02em}
+p{max-width:75ch;color:var(--muted)}
+.intro{padding:38px 0 32px}.intro p{font-size:18px}
+section{padding:34px 0;border-top:1px solid var(--line)}.lab+section{border:0}
+.lab{padding:24px;border:1px solid #ccc9e2;border-radius:22px;background:white;box-shadow:0 12px 44px #25226609}
+.cols{margin:20px 0;align-items:stretch;gap:18px}
+article{flex:1;min-width:0}
+.lab article{border-radius:16px;padding:20px;background:#f7f7fa}
+dl{margin:16px 0}
+dl div{display:flex;justify-content:space-between;align-items:baseline;gap:5px;padding:7px 0;border-bottom:1px solid var(--line)}
+dd{font-weight:800}
+.out{font-weight:800;color:#066448}
+.out b{font:600 32px Plex,monospace}
+.no{color:#9b3b14}
+button{background:white;font:750 15px Manrope,sans-serif;color:var(--ink);padding:12px 16px;border:1px solid var(--line);border-radius:11px;cursor:pointer}
+button:hover{border-color:var(--blue)}button:focus-visible{outline:3px solid #a1abef}
+.primary{background:var(--blue);color:white;border-color:var(--blue)}
+nav{flex-wrap:wrap;justify-content:flex-start}
+#why,#ruling{background:var(--pale);color:#272161;border-radius:12px;padding:15px 18px;margin-top:18px;max-width:none}
+label{display:flex;align-items:center;gap:12px}input{accent-color:var(--blue);width:132px}
+output{font:600 18px Plex,monospace}
+.stat{border-left:3px solid #bbb5ff;padding:0 18px}
+.stat b{display:block;font-size:42px;letter-spacing:-.06em}
+.stat p{font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:15px;margin:22px 0}
+td,th{text-align:right;border-bottom:1px solid var(--line);padding:12px 8px}
+th{font-weight:700;background:#f6f6fa}
+th:first-child,td:first-child{text-align:left}
+.bar{height:6px;border-radius:9px;background:var(--blue);margin:5px 0 0 auto}
+a{color:var(--blue)}details{padding:16px 0;border-bottom:1px solid var(--line)}summary{font-weight:750;cursor:pointer}details p{margin-top:10px}
+.evidence{margin-top:22px}.evidence select{font:inherit;max-width:100%;border:1px solid var(--line);background:white;color:var(--ink);border-radius:9px;padding:8px}
+.evidence .out{font-size:22px;margin-top:8px}.evidence h3{margin:8px 0;font-size:18px}
+#ruling[data-conflict=true]{background:#fff2dc;color:#774007}
+@media(max-width:650px){.cols,.row{flex-direction:column;align-items:stretch}.lab{padding:14px}.lab article{padding:14px}.cols{gap:10px}.stat b{font-size:28px}header small{display:none}table{font-size:12px}th,td{padding:9px 3px}nav button{flex:1}nav .primary{min-width:100%}.intro p{font-size:16px}.intro{padding:26px 0}label{flex-wrap:wrap}}
+</style>
+<main>
+<header><b><img src="../docs/mark.svg" alt=""> Use That Harness</b><small>ARAŞTIRMA &nbsp; / &nbsp; 17 ARALIK 2026</small></header>
+<div class="intro"><span class="tag">Automata × Agent Memory</span>
+<h1>Hangi bilgiyi unutabiliriz?</h1>
+<p>İki projede de bugün aynı sınır geçerli. İkisini aynı şekilde özetlersek yarın da doğru karar verebilir miyiz?</p></div>
+<div class="lab">
+<div class="row"><h3>Mavi ortamda istek sınırı</h3>
+<label>İstek sayısı <input type="range" min="1" max="6" value="4" id="n"><output id="number" for="n">4</output></label></div>
+<div class="cols" id="worlds"></div>
+<nav><button class="primary" id="apply">İstisnayı iki projeden de kaldır →</button><button id="hide" aria-pressed="false">Yalnız özeti göster</button><button id="reset">Sıfırla</button></nav>
+<p id="why" aria-live="polite"></p>
+</div>
+<section><span class="tag">01 / Durum minimizasyonu</span>
+<h2>Gelecekte hangi işlemlere izin veriyoruz?</h2>
+<p>İki ortam, iki varsayılan değer, her ortamda üç istisna seçeneği ve iki editör var. 36 başlangıç kaydının 630 farklı çifti için, kararı ayıran bir olay dizisi bulunup bulunmadığını kontrol ettim.</p>
+<div class="cols">
+<article class="stat"><b>4</b><p>Yalnız istisna atanabiliyorsa iki ortamın etkin sınırlarını bilmek yeterli.</p></article>
+<article class="stat"><b>8</b><p>İstisnalar kaldırılabiliyorsa varsayılan sınır da gerekli.</p></article>
+<article class="stat"><b>18</b><p>Varsayılan değişebiliyorsa her ortamın değeri miras alıp almadığı da önemli.</p></article>
+</div>
+<p>Editörün adı bu örnekte hiçbir kararı etkilemiyor. Onay yetkisini editöre bağlarsak bu varsayımı yeniden sınamamız gerekir.</p>
+</section>
+<section><span class="tag">02 / Kodlama deneyi</span>
+<h2>Notu başka bir ajan okuyunca ne oldu?</h2>
+<p>Bir model sekiz proje için kısa notlar yazdı. Diğer model temiz bir oturumda bu notlardan Python fonksiyonları üretti. GPT-6.1 Terra ve Claude Haiku 5.5 iki yönde de denendi.</p>
+<table><thead><tr><th>Ajana verilen</th><th>Doğru / 120</th><th>Yanlış</th><th>Yanıtsız</th></tr></thead>
+<tbody><tr><td>Serbest not</td><td>113</td><td>3</td><td>4</td></tr>
+<tr><td>Kaynak kimlikli not</td><td>112</td><td>1</td><td>7</td></tr>
+<tr><td>Aynı not ve açılabilen kaynak</td><td><strong>119</strong></td><td>0</td><td>1</td></tr></tbody></table>
+<p>Her satır dört kodlama oturumundaki 120 kontrolü kapsıyor. Örnekler sentetik. 117 sayfalık ayrı deneyde ajanlar kendileri araştırınca da UTH ilgili kararları sununca da 120 kontrolün tamamı geçti.</p>
+</section>
+<section><span class="tag">03 / Çelişen kararlar</span>
+<h2>İki karar çelişirse bütün iş durmalı mı?</h2>
+<p>Kuzey bölgesinde veriler kaç gün tutulacak? İki karar aynı yetki düzeyinde ve eş zamanlı. Merkezi süreyi değiştir, sonra ikinci kararı taslağa al.</p>
+<div class="lab evidence">
+<div class="row">
+<label>Merkezi süre <input id="days" type="range" min="15" max="75" value="30" step="5"><output id="count" for="days">30</output></label>
+<label>İkinci karar <select id="authority"><option value="accepted">Onaylı</option><option value="proposed">Taslak</option></select></label>
+</div>
+<div class="cols">
+<article><span class="tag">ADR-200 · Onaylı</span><h3>Kuzey’de 30 gün sabit.</h3><div class="out">30 gün</div></article>
+<article><span class="tag" id="second"></span><h3>Kuzey merkezi süreyi izler.</h3><div class="out" id="result"></div></article>
+</div>
+<p id="ruling" aria-live="polite"></p>
+</div>
+<p style="margin-top:18px">Güney bölgesi her durumda merkezi süreyi izliyor. Kuzey’deki uyuşmazlık Güney’i etkilemiyor. Bu örnekte iki kuralın aynı sonuca ulaşması da hangi kuralın yetkili olduğunu çözmüyor.</p>
+</section>
+<section><span class="tag">04 / UTH için öneri</span><h2>Bir kararı silmeden önce ona bir karşı örnek ara.</h2>
+<p>“Bu satırı çıkarınca, hangi sonraki istek için iki farklı durumu karıştırırız?” Bir örnek bulursan ayrımı koru. Bilgi kaynaktan güvenilir biçimde alınabiliyorsa kaynağa yönlendir. Sonucu doğrulayamadığında belirsizliği açık bırak.</p>
+<div class="cols">
+<article class="stat"><b>9 / 25</b><p>Sadece iki kararı ayıran girdilerle yakalanan hatalı fonksiyon örnekleri.</p></article>
+<article class="stat"><b>19 / 25</b><p>İki kararda da aynı sonucu vermesi gereken girdilerle yakalananlar.</p></article>
+<article class="stat"><b>25 / 25</b><p>Her iki grubu da içeren tam kontrol kümesiyle bulunanlar.</p></article>
+</div>
+<p>32 oturumda aynı sekiz fonksiyon üretildi. 256 fonksiyon örneğinin 25’i en az bir kontrolden kaldı. İki grup bazı hataları birlikte yakalıyor. Tam kümenin dışında kalan hataları ölçmedik.</p>
+<details><summary>Wiki’ye ne yazardım?</summary><p>“S12 · İmzalı yenilemeyle Kuzey’in sabit süresi sona erdi. Kuzey ve Güney artık merkezi süreyi izler. Merkezi süre 45 güne çıkarsa iki bölge de 45 gün uygular.” Yalnızca bugünkü 30 günü yazmak, ayar değiştiğinde ne olacağını söylemiyor.</p></details>
+<p style="margin-top:20px"><a href="decision_context.md">Deney notları ve tekrar çalıştırma komutları ↗</a></p></section>
+<section><span class="tag">Ek / Yerel model deneyi</span>
+<h2>Soruyu görmeden yazılan özet işe yarıyor mu?</h2>
+<p>Qwen3 4B, 16 sentetik geçmişin her birini dört sorudan önce işledi. Metinleri okuyan model her soruya yeni bağlamla başladı. Son satırda modelin çıkardığı sayılarla Python karşılaştırma yaptı.</p>
+<table><thead><tr><th>Yöntem</th><th>Doğru / 64</th><th>Yanlış izin</th><th>Toplam token</th></tr></thead>
+<tbody id="scores"></tbody></table>
+<p>Serbest özet yaklaşık %8 daha az token kullandı. Yanlış izinler 1’den 11’e çıktı. Sayısal kayıt yönteminde de 16 kaydın yalnızca 6’sında iki ortam birden doğruydu. Düşük maliyet tek başına başarıyı göstermiyor.</p>
+<details><summary>Önerildi mi, kabul edildi mi?</summary><p>Örneğin varsayılan süre 249 ms. Yeşil ortam için 251 ms önerilmiş. Henüz onay yok. Model, bazı kayıtlarda öneriyi yürürlükteymiş gibi sakladı. Böyle bir özetle 250 ms isteğinin kabul edileceğini düşünmek kolay. Oysa geçerli sınır hâlâ 249 ms.</p></details>
+<details><summary>Bu sayılar neyi ölçüyor?</summary><p>Toplam, yazma ve okuma aşamalarında modelin bildirdiği giriş ve çıkış tokenlarını içeriyor. Önbellek indirimi, enerji, yerel araç maliyeti veya parasal ücret ölçülmedi. Sorular birbirinden bağımsız saha örnekleri değil. Bunlar tek model ve küçük bir kurgu üzerindeki deneyler.</p></details>
+</section>
+<section><span class="tag">Ek / Karşı deney</span><h2>Kaynak göstermek yeterli mi?</h2>
+<p>Modelin kayda aldığı onayı, gösterdiği satırla karşılaştırdım. Onay hiç yazılmadığında kontrol sekiz hatanın tamamını yakaladı. Ama iki eşit yetkili satır birbiriyle çelişince 16 hatanın 10’u kontrolden geçti.</p>
+<details><summary>Tek satır nasıl yanıltır?</summary><p>9. satır “Önerildi”, 10. satır “Kabul edildi” diyor. İki bilgi aynı yetkide ve hangisinin geçerli olduğu belirtilmemiş. Yalnızca 10. satırı alıntılamak doğru görünüyor. Sağlıklı karar için iki kaynağın kapsamı ve önceliği çözümlenmeli. Belirsizlik sürüyorsa onay varsayılmamalı.</p></details>
+</section></main>
+<script>
+const el=id=>document.getElementById(id);
+function decide(){
+ const days=Number(el('days').value);
+ const accepted=el('authority').value==='accepted';
+ el('count').value=days;
+ el('second').textContent='ADR-300 · '+(accepted?'Onaylı':'Taslak');
+ el('result').textContent=accepted?days+' gün':'Uygulanmaz';
+ el('ruling').dataset.conflict=String(accepted&&days!==30);
+ el('ruling').textContent=!accepted?'30 gün. Taslak yürürlükteki kararı değiştirmiyor.':days===30?'30 gün. Bu girdide iki kural da aynı sonucu veriyor. Merkezi süreyi 45 güne çıkarıp tekrar bak.':'Kuzey için karar gerekli. Bir kural 30 gün, diğeri '+days+' gün gerektiriyor. Güney için '+days+' günü uygulayabilirsin.';
+}
+el('days').oninput=decide;
+el('authority').onchange=decide;
+decide();
+let exception=true, summary=false;
+function show(){
+ const n=+el('n').value;
+ el('number').value=n;
+ const limits=exception?[5,5]:[3,5];
+ el('worlds').innerHTML=limits.map((v,i)=>`<article><span class="tag">Proje ${i?'B':'A'}</span><dl>
+ ${summary?'':`<div><dt>Varsayılan</dt><dd>${i?5:3}</dd></div><div><dt>İstisna</dt><dd>${exception?'5':'Yok'}</dd></div>`}
+ <div><dt>Etkin sınır</dt><dd>${summary&&!exception?'Bilinmiyor':v}</dd></div></dl>
+ <div class="out ${summary&&!exception?'':n>v?'no':''}"><b>${summary&&!exception?'?':n>v?'×':'✓'}</b>${summary&&!exception?'Kaynağı kontrol et':n>v?'Reddedilir':'Kabul edilir'}</div></article>`).join('');
+ el('apply').textContent=exception?'İstisnayı iki projeden de kaldır →':'İstisnayı ikisine de geri ekle';
+ el('hide').textContent=summary?'Kaynağı göster':'Yalnız özeti göster';
+ el('hide').setAttribute('aria-pressed',String(summary));
+ el('why').textContent=exception?'İki projede de etkin sınır 5. İstisna kalkınca ne olacağını tahmin et.':summary?'Özette yalnızca 5 yazıyordu. İstisna kalkınca varsayılanı bulmak için kaynağa dönmek gerekiyor.':n>3&&n<=5?'Aynı olay, farklı sonuç. A projesi 3’e, B projesi 5’e döndü. Bu iki geçmişi tek durum olarak saklayamayız.':'Bu istek iki projede aynı sonucu veriyor. 4 veya 5 istek seçerek onları ayıran bir örnek bulabilirsin.';
+}
+el('n').oninput=show;el('apply').onclick=()=>{exception=!exception;show()};
+el('hide').onclick=()=>{summary=!summary;show()};
+el('reset').onclick=()=>{summary=false;exception=true;el('n').value=4;show()};
+el('scores').innerHTML=[['Tam günlük',38,1,'11.592'],['Serbest özet',34,11,'10.617'],['Yönlendirilmiş özet',33,8,'11.660'],['Alanlar + Python',45,3,'2.219']].map(([name,c,e,t])=>`<tr><td>${name}</td><td>${c}<div class="bar" style="width:${c/64*100}%"></div></td><td>${e}</td><td>${t}</td></tr>`).join('');
+show();
+</script>
+</html>
