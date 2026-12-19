@@ -513,3 +513,23 @@ The release build marked all six cross-checkout hits and none of the three same-
 Both search and related results expose the resolved index directory in `shared_scope` when inherited or when a closer Git marker separates the query directory from the document. No branch history is read. A separate wiki can be canonical, and a local page can be wrong. The fixture does not measure agent response or cover every Git layout.
 
 **Working decision.** For a documented behavior, resolve the active checkout and test a distinguishing input there. Classify a cross-branch difference separately from an expired decision. Check whether a later decision retired the capability before applying its historical regression suite. A fresh document hash establishes neither fact.
+
+### Do later clauses change a continuation?
+
+A small paired pilot with GPT-5.6 Sol (requested medium), Claude Sonnet 5.5 and Claude Haiku 5.5 used five synthetic Python functions inspired by the replay cases. No private repository content was supplied. Each call started in a separate temporary directory. The models received inline evidence and returned source. A local evaluator ran submissions under macOS sandbox restrictions with network and writes denied. This measures a supplied handoff, not autonomous repository navigation.
+
+Two histories share an accepted base. In one, ADR-002 is accepted and ADR-003 proposed. In the other their statuses swap. ADR-002 makes End reach an off-grid maximum, pages documents before slicing, and exempts mandatory items from selection only. ADR-003 preserves exact decimal digits and allows canonically equivalent quotes. Other clauses retain the last tick, chunk slicing, required selection, binary64 parsing and literal matching respectively. The history pair is synthetic. It does not prescribe production choices.
+
+Each history has 16 common and 9 distinguishing probes (two per function except selection, which has one). One brief-only submission per model was scored against both histories. Each other column uses two submissions per model, one per history. Cells are common passes out of 32 and distinguishing passes out of 18.
+
+| Reader | Working notes | First declaration per source | Follow remaining lines | Full text repeat |
+|---|---|---|---|---|
+| GPT-5.6 Sol | 32, 9 | 32, 13 | 32, 18 | 32, 18 |
+| Sonnet 5.5 | 28, 7 | 32, 13 | 32, 18 | 32, 18 |
+| Haiku 5.5 | 32, 7 | 32, 13 | 32, 18 | 32, 18 |
+
+With notes alone Sonnet returned None on four common and four distinguishing probes outside quote matching. A missing quote is a valid domain result, so an incorrect None there counts as an error. Missing evidence makes some tasks underdetermined. A match against a hidden answer does not establish justified inference.
+
+The first-declaration input used the 0.6.0 review excerpt. For 0.6.1 a script followed next_source_line when additional_declarations was present and included the rest of each source. The resulting prompts were identical to the full text repeat. The 15 additional passes across readers reflect supplied evidence. The experiment cannot separate reader quality at ceiling or show a token saving. A reader could inspect the entire source with either CLI. The first-declaration calls ran separately from the randomized jobs. Probes share implementations and are not independent trials.
+
+In six further calls readers explicitly selected needed ranges from review metadata. All six covered the remaining accepted lines. GPT chose the exact range twice, Sonnet once and Haiku zero times. Sonnet also requested a proposed source once. This is a prompted choice, not evidence of spontaneous retrieval. For a regression check run `cargo test --locked --test cli review_preserves_multiple`. Keep the source count distinct from clause count and inspect the source before applying a rule.
