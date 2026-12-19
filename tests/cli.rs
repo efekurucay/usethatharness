@@ -328,16 +328,15 @@ fn scoped_discovery_and_server_outcomes() {
     );
     c.call(&["review", "disable"]);
     c.call(&["call", "demo.echo", r#"{"text":"untracked"}"#]);
-    let tomorrow = chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
-        .date_naive()
-        .succ_opt()
+    rusqlite::Connection::open(c.0.join(".uth/reviews/weekly.db"))
         .unwrap()
-        .to_string();
+        .execute("UPDATE daily SET day=date('now','-1 day')", [])
+        .unwrap();
     let out = c
         .cmd()
         .env("CODEX_HOME", c.0.join("empty"))
         .env("CLAUDE_CONFIG_DIR", c.0.join("empty"))
-        .args(["review", "run", "--end", &tomorrow])
+        .args(["review", "run"])
         .output()
         .unwrap();
     let snapshot: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -1000,6 +999,80 @@ fn docs_respect_fenced_comments_and_title_only_matches() {
 }
 
 #[test]
+fn docs_find_decisions_by_exact_id_before_citations_in_a_shared_index() {
+    let c = Case::new("decision-by-id");
+    for dir in ["atlas/.git", "delta/.git", "delta/src"] {
+        fs::create_dir_all(c.0.join(dir)).unwrap();
+    }
+    for (name, text) in [
+        ("atlas/ADR-038.md", "Status: Accepted\nAtlas policy"),
+        (
+            "delta/ADR-038-retention.mdx",
+            "Status: Accepted\nDelta policy\n## Other\nUnrelated policy",
+        ),
+        ("delta/ADR-0380.md", "Unrelated"),
+        (
+            "delta/ADR-049.md",
+            "Status: Proposed\nAmends: [rule](ADR-038-retention.mdx)",
+        ),
+        ("delta/ADR-052.md", "# ADR-052\nStatus: Accepted"),
+    ] {
+        fs::write(c.0.join(name), text).unwrap();
+    }
+    c.call(&["docs", "index", "atlas", "delta"]);
+    let find = |query: &str, limit: &str| {
+        c.call(&[
+            "docs",
+            "--folder",
+            "delta/src",
+            "search",
+            query,
+            "--limit",
+            limit,
+        ])
+    };
+    let rows = find("adr-038", "10");
+    assert_eq!(rows.as_array().unwrap().len(), 3);
+    assert!(
+        rows[0]["excerpt"]
+            .as_str()
+            .unwrap()
+            .contains("Delta policy")
+    );
+    assert!(
+        !rows[0]["excerpt"]
+            .as_str()
+            .unwrap()
+            .contains("Unrelated policy")
+    );
+    assert_eq!(rows[0]["indexed_notices"], 1);
+    assert_eq!(rows[0]["decision_status"], "Accepted");
+    assert!(rows[0].get("shared_scope").is_none());
+    assert!(rows[1].get("shared_scope").is_some());
+    assert_eq!(rows[2]["decision_status"], "Proposed");
+    assert_eq!(find("ADR-038", "1")[0], rows[0]);
+    assert_eq!(find("ADR-052", "3").as_array().unwrap().len(), 1);
+    assert_eq!(find("ADR-049", "1")[0]["decision_status"], "Proposed");
+    assert_eq!(find("ADR-038|missing", "3").as_array().unwrap().len(), 1);
+    fs::write(c.0.join("delta/ADR-038-retention.mdx"), "Changed").unwrap();
+    let stale = c
+        .cmd()
+        .args([
+            "docs",
+            "--folder",
+            "delta/src",
+            "search",
+            "ADR-038",
+            "--limit",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("Source changed"));
+}
+
+#[test]
 fn docs_mark_only_cross_checkout_hits_under_one_index() {
     let c = Case::new("checkout-scope");
     for dir in ["app/.git", "app/src", "app/wiki", "manual/.git"] {
@@ -1460,6 +1533,58 @@ fn review_preserves_multiple_clauses_without_displacing_other_sources() {
     let refreshed = c.call(&review);
     assert!(refreshed[0].get("additional_declarations").is_none());
     assert!(refreshed[0].get("next_source_line").is_none());
+}
+
+#[test]
+fn decision_links_cannot_amend_a_root_alias_in_place_of_a_missing_file() {
+    let c = Case::new("notice-alias");
+    for dir in ["a", "b"] {
+        fs::create_dir_all(c.0.join(dir).join(".git")).unwrap();
+    }
+    fs::write(c.0.join("b/ADR-038.md"), "retention").unwrap();
+    for (id, declaration) in [
+        (100, "Amends: [missing](ADR-038.md)"),
+        (101, "Supersedes: [explicit](../b/ADR-038.md#policy)"),
+        (102, "Amends: ADR-038"),
+        (103, "Supersedes: [root alias](b/ADR-038.md)"),
+        (104, "Amends: [label](ADR-038)"),
+        (
+            105,
+            "Amends: [missing](ADR-038.md) and\n[direct](../b/ADR-038.md)",
+        ),
+    ] {
+        fs::write(c.0.join(format!("a/ADR-{id}.md")), declaration).unwrap();
+    }
+    for roots in [&["a", "b"][..], &["."][..]] {
+        c.call(&[&["docs", "index"][..], roots].concat());
+        let hits = c.call(&["docs", "search", "retention"]);
+        assert_eq!(hits[0]["indexed_notices"], 3);
+        let edges = c.call(&[
+            "docs",
+            "related",
+            "b/ADR-038.md",
+            "--review",
+            "--limit",
+            "20",
+        ]);
+        let rows = edges.as_array().unwrap();
+        let edge = |id| {
+            rows.iter()
+                .find(|r| {
+                    r["file"]
+                        .as_str()
+                        .unwrap()
+                        .ends_with(&format!("ADR-{id}.md"))
+                })
+                .unwrap()
+        };
+        assert_eq!(edge(101)["relation"], "supersedes");
+        assert_eq!(edge(102)["relation"], "amends");
+        assert_eq!(edge(105)["relation"], "amends");
+        for id in [100, 103, 104] {
+            assert!(edge(id).get("relation").is_none());
+        }
+    }
 }
 
 #[test]

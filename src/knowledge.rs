@@ -294,20 +294,62 @@ pub fn handle(base: &Path, args: Docs) -> Result<Value> {
                 .collect::<Vec<_>>()
                 .join(" OR ");
             // Consecutive source IDs follow the file's passage boundaries, including headings.
-            let mut stmt = db.prepare(
-                "SELECT s.file,s.line,s.digest,n.line FROM passages
-                 JOIN sources s ON s.id=passages.rowid
-                 LEFT JOIN sources n ON n.id=s.id+1 AND n.file=s.file
-                 WHERE passages MATCH ? ORDER BY bm25(passages,5,1),s.id LIMIT ?",
-            )?;
-            let mut rows = stmt.query(params![expr, limit])?;
+            let passage = |row: &rusqlite::Row<'_>| {
+                Ok((
+                    PathBuf::from(row.get::<_, String>(0)?),
+                    row.get::<_, usize>(1)?,
+                    row.get::<_, Vec<u8>>(2)?,
+                    row.get::<_, Option<usize>>(3)?,
+                ))
+            };
+            let mut ranked = Vec::new();
+            let id = query.trim().to_ascii_uppercase();
+            if crate::relations::adr(&id) == Some(id.as_str()) {
+                // A decision ID may occur only in the filename. Keep other checkouts
+                // visible, but prefer the active one before applying the result limit.
+                let active = checkout_below(&dir, scope);
+                let mut by_name = db.prepare(
+                    "SELECT s.file,s.line,s.digest,n.line FROM sources s
+                     LEFT JOIN sources n ON n.id=s.id+1 AND n.file=s.file
+                     WHERE s.id IN (SELECT min(id) FROM sources WHERE instr(file,?1)>0 GROUP BY file)
+                     ORDER BY s.id",
+                )?;
+                for row in by_name.query_map([&id], passage)? {
+                    let candidate = row?;
+                    if crate::relations::decision_id(&candidate.0) == Some(id.as_str()) {
+                        ranked.push(candidate);
+                    }
+                }
+                ranked.sort_by_cached_key(|(file, ..)| {
+                    checkout_below(file.parent().unwrap(), scope) != active
+                });
+                ranked.truncate(limit);
+            }
+            let named = ranked.len();
+            if named < limit {
+                let mut stmt = db.prepare(
+                    "SELECT s.file,s.line,s.digest,n.line FROM passages
+                     JOIN sources s ON s.id=passages.rowid
+                     LEFT JOIN sources n ON n.id=s.id+1 AND n.file=s.file
+                     WHERE passages MATCH ? ORDER BY bm25(passages,5,1),s.id LIMIT ?",
+                )?;
+                for row in stmt.query_map(params![expr, limit], passage)? {
+                    let candidate = row?;
+                    if ranked[..named]
+                        .iter()
+                        .any(|r| r.0 == candidate.0 && r.1 == candidate.1)
+                    {
+                        continue;
+                    }
+                    ranked.push(candidate);
+                    if ranked.len() == limit {
+                        break;
+                    }
+                }
+            }
             let mut groups = BTreeMap::new();
             let mut hits = vec![];
-            while let Some(row) = rows.next()? {
-                let file = PathBuf::from(row.get::<_, String>(0)?);
-                let line: usize = row.get(1)?;
-                let digest: Vec<u8> = row.get(2)?;
-                let next: Option<usize> = row.get(3)?;
+            for (file, line, digest, next) in ranked {
                 ensure!(
                     line > 0 && next.is_none_or(|end| end > line),
                     "Invalid passage boundaries. Run uth docs refresh"

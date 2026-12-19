@@ -102,6 +102,10 @@ fn open(root: &Path) -> Result<Connection> {
 }
 
 fn snapshot(db: &Connection, end: NaiveDate) -> Result<Value> {
+    ensure!(
+        end <= today(),
+        "Review end cannot be later than today in UTC"
+    );
     let start = end.checked_sub_days(Days::new(7)).context("Invalid week")?;
     let home = env::home_dir().context("Missing home directory")?;
     let source = |key: &str, default: &str| {
@@ -125,7 +129,7 @@ fn snapshot(db: &Connection, end: NaiveDate) -> Result<Value> {
         })
         .optional()?;
     counters["tracking_since"] = json!(since);
-    counters["complete"] = json!(since.is_some_and(|s| s < start) && end <= today().to_string());
+    counters["complete"] = json!(since.is_some_and(|s| s < start));
     let mut stmt =
         db.prepare("SELECT kind,sum(n) FROM daily WHERE day>=?1 AND day<?2 GROUP BY kind")?;
     let mut rows = stmt.query(params![start, end])?;

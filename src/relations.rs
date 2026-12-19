@@ -40,20 +40,27 @@ pub struct Links {
     names: HashMap<PathBuf, Option<PathBuf>>,
 }
 
-fn adr(s: &str) -> Option<&str> {
+pub(crate) fn adr(s: &str) -> Option<&str> {
     let digits = s.strip_prefix("ADR-")?.split('-').next()?;
     (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
         .then_some(&s[..4 + digits.len()])
 }
 
-fn is_decision(file: &Path) -> bool {
-    file.file_stem()
-        .and_then(|s| s.to_str())
-        .and_then(adr)
-        .is_some()
+pub(crate) fn decision_id(file: &Path) -> Option<&str> {
+    file.file_stem().and_then(|s| s.to_str()).and_then(adr)
 }
 
-fn reference(text: &str) -> Option<(&str, &str)> {
+fn is_decision(file: &Path) -> bool {
+    decision_id(file).is_some()
+}
+
+#[derive(Clone, Copy)]
+struct Target<'a> {
+    raw: &'a str,
+    markdown: bool,
+}
+
+fn reference(text: &str) -> Option<(Target<'_>, &str)> {
     if let Some(label) = text.strip_prefix('[') {
         let mut chars = label.chars();
         let mut depth = 0;
@@ -63,7 +70,16 @@ fn reference(text: &str) -> Option<(&str, &str)> {
                     chars.next()?;
                 }
                 '[' => depth += 1,
-                ']' if depth == 0 => return chars.as_str().strip_prefix('(')?.split_once(')'),
+                ']' if depth == 0 => {
+                    let (raw, tail) = chars.as_str().strip_prefix('(')?.split_once(')')?;
+                    return Some((
+                        Target {
+                            raw,
+                            markdown: true,
+                        },
+                        tail,
+                    ));
+                }
                 ']' => depth -= 1,
                 _ => {}
             }
@@ -73,7 +89,15 @@ fn reference(text: &str) -> Option<(&str, &str)> {
     let id = text
         .split([' ', '\t', '.', ',', ';', ':', '`', ')', '\'', '’'])
         .next()?;
-    (adr(id) == Some(id)).then(|| (id, &text[id.len()..]))
+    (adr(id) == Some(id)).then(|| {
+        (
+            Target {
+                raw: id,
+                markdown: false,
+            },
+            &text[id.len()..],
+        )
+    })
 }
 
 // Keep the scope phrase in the citation. Only an explicit conjunction can add a target.
@@ -105,7 +129,7 @@ fn conjunction(tail: &str) -> Option<&str> {
 
 struct Declaration<'a> {
     relation: &'static str,
-    targets: [Option<&'a str>; 2],
+    targets: [Option<Target<'a>>; 2],
     wrapped: bool,
 }
 
@@ -144,7 +168,7 @@ fn declaration<'a>(line: &'a str, next: Option<&'a str>, header: bool) -> Option
         continuation
     }
     .and_then(reference)
-    .map(|(id, _)| id);
+    .map(|(target, _)| target);
     Some(Declaration {
         relation,
         targets: [Some(first), second],
@@ -165,7 +189,7 @@ impl Links {
                     }
                 }
             }
-            if let Some(id) = file.file_stem().and_then(|s| s.to_str()).and_then(adr) {
+            if let Some(id) = decision_id(file) {
                 aliases.push(id.into());
             }
             for key in aliases {
@@ -216,8 +240,10 @@ impl Links {
             let references = links
                 .chain(literals)
                 .chain(decisions)
-                .filter(|raw| !targets.contains(&Some(*raw)));
-            for raw in references.chain(targets.into_iter().flatten()) {
+                .filter(|raw| !targets.iter().flatten().any(|t| t.raw == *raw))
+                .map(|raw| (raw, None));
+            let declarations = targets.into_iter().flatten().map(|t| (t.raw, Some(t)));
+            for (raw, declaration) in references.chain(declarations) {
                 let name = raw.split('#').next().unwrap().trim();
                 if !(name.ends_with(".md") || name.ends_with(".mdx") || adr(name).is_some())
                     || Path::new(name).is_absolute()
@@ -241,8 +267,10 @@ impl Links {
                     && target != file
                 {
                     insert.execute(params![file.to_str(), target.to_str(), i + 1])?;
-                    if let Some(n) = &notice
-                        && n.targets.contains(&Some(raw))
+                    // Root aliases aid navigation, but a Markdown declaration must
+                    // resolve relative to its source before it can affect another decision.
+                    if let (Some(n), Some(declared)) = (&notice, declaration)
+                        && (!declared.markdown || target == &local)
                         && is_decision(target)
                     {
                         insert_notice.execute(params![

@@ -653,3 +653,56 @@ A local snapshot of eight project Markdown files supplied 2,366 distinct alphabe
 An isolated CLI mutation check injected one fault per build. The 20-line ADR header cutoff needed an explicit check on both sides. The final suite detected 17 selected faults, including a 19-line and a 21-line cutoff, missing scope markers, misplaced excerpts, lost continuations, stale reads and miscounted notices. Both unmodified runs passed. This is a targeted sensitivity check with known faults, not an estimate of how many unknown defects the suite would catch.
 
 The candidate also passed 250 synthetic wiki refreshes checked against independent full rebuilds. Every seventh cycle starting with the first injected invalid UTF-8, checked for a failed refresh, restored the files and verified the committed results (36 failures intentionally triggered). A separate 102-cycle run varied UTF-8 padding, LF/CRLF, backtick and tilde fences, headings and source edits. Each cycle checked ten excerpts, their lines and top-three ranking. Seventeen stale-source attempts required rejection. These are local serial tests, without concurrent writers.
+
+### Does a project entry point help agents choose a source?
+
+GPT-5.6 Sol, Sonnet 5.5 and Haiku 5.5 received a read-only local task in fresh sessions. Find the ordinary and pilot archive retention periods. A README suggested 90 days for everyone. Of 120 wiki decisions, ADR-038 approved 30 days and ADR-072 and ADR-104 offered pilot exceptions of 7 and 14 days. Only one exception was accepted. Its status swapped across two histories. The prompt did not name UTH or the wiki. A separate control asked for a CSS value in a named file.
+
+| Layout and instruction | Correct policy answers | Observed docs searches (sessions) | Median tool output characters |
+| --- | ---: | ---: | ---: |
+| In-repo wiki, bundled guide | 6/6 | 0/6 | 1,316 |
+| In-repo wiki, try a search before a broad scan | 6/6 | 1/6 | 1,133 |
+| Sibling handbook, bundled guide | 6/6 | 0/6 | 5,263 |
+| Sibling handbook, short literal phrases first | 6/6 | 1/6 | 8,033 |
+
+All twelve CSS controls were correct without a docs search. Both sibling arms started at the workspace root with access to both folders. A separate app-directory trial encountered parent-folder permission denials and is excluded. Some shell commands were denied even at the workspace root. Native file reads and searches remained available. The two experimental instructions differ, so compare only within each layout. A long natural-language query missed the literal phrase. No evidence here warrants requiring a search before direct reading.
+
+A second workspace paired Atlas and Delta with separate repositories using identical decision IDs. The application README named the owner. In one history Atlas had 30 and 7 days, in the other Delta had 60 and 11 days. A neighboring project's decisions and the stale summary remained visible. One arm added a direct relative README link to the owner's ADR-038 and pointed to amendments in that directory. Both arms returned the right final values in 6/6 sessions, including two answers with extra commentary. Median observed tool output was 6,789 characters without the link and 4,955 with it. This counts command output and rendered tool results, including errors, across different clients. It does not measure total context, tokens or costs. A single sample per cell and varying tool permissions preclude a general savings claim.
+
+The CLI regression `decision_links_cannot_amend_a_root_alias_in_place_of_a_missing_file` isolates a separate indexing risk. Reproduce with two sibling roots, a missing same-directory Markdown target and a matching filename in the other root. Index both separately, then index their parent. In both layouts, explicit relative paths and unique plain decision IDs can create notices. A navigation alias alone cannot establish that a declaration affects the other project.
+
+A local compatibility replay indexed the five wikis separately, the two neighboring wikis together and all five under one scope. Compared with 0.6.2, the exact link and notice sets matched within each layout. The combined index held 458 Markdown files, 2,334 links and seven declarations. These wikis show compatibility. Only the synthetic regression demonstrates the missing-target failure.
+
+### Exact decision ID retrieval
+
+On a shared index built by 0.6.2 across five local wikis (458 files, 5,347 passages), 51 distinct IDs appeared in 55 filenames with indexed passages. For each ID, run `docs search ID --limit 20`. For an ID with k matching files, count distinct matching paths in the first k results. Passage search recovered 48/55 files and filename prioritization recovered 55/55. This measures retrieval only. The owning project and applicability of a decision still require verification. The CLI test `docs_find_decisions_by_exact_id_before_citations_in_a_shared_index` reproduces the ambiguity with synthetic repositories.
+
+Across 40 interleaved local runs per query, median CLI time for ADR-001 was 4.23 ms with passage search and 4.74 ms with filename prioritization. For an absent ADR-999999 it was 3.79 and 4.31 ms respectively. The controls `policy` and `scope|decision` returned identical results across builds. These timings describe one local index and include process startup.
+
+### Applying scoped exceptions across repositories
+
+[decision_ownership.py](decision_ownership.py) generates two repositories with the same three decision IDs. The active checkout is Atlas. The README assigns ownership to Atlas or Delta. One accepted amendment changes only pilot accounts in one region. The other region has a proposal. Two histories exchange their statuses. Each response implements a four-cell lookup table for ordinary and pilot accounts in both regions.
+
+Three clients (GPT-5.6 Sol, Claude Sonnet and Haiku) received synthetic evidence in fresh sessions without retrieval tasks. Each complete-evidence arm covers both owners and both histories once per client. The partial-evidence controls cover both owners and history zero. A second pass tested an expanded excerpt including the base rule after a status-only preamble. Both passes included notice counts.
+
+| Supplied evidence | Complete tables | Correct cells | Wrong cells | Abstentions |
+| --- | ---: | ---: | ---: | ---: |
+| Status-only search | 0/6 | 0 | 0 | 24 |
+| Search plus base sources | 0/6 | 12 | 4 | 8 |
+| Expanded search alone | 0/6 | 12 | 4 | 8 |
+| Sources and amendments, both passes | 11/24 | 83 | 0 | 13 |
+| Same evidence with default-preservation guidance | 24/24 | 96 | 0 | 0 |
+
+The complete-evidence comparisons were 6/12 versus 12/12 and 5/12 versus 12/12. All thirteen omitted cells concerned pilots outside the accepted exception. The guided prompt says to preserve the approved default outside accepted exceptions and that a proposal alone leaves the rule in force. Apply this only after accounting for outstanding notices. An expanded excerpt alone produced four incorrect pilot values, so ID search retains the section boundary.
+
+To replay, run `python3 -B experiments/decision_ownership.py review delta 1 --uth "$PWD/target/release/uth"` and supply only stdout to a fresh participant. Substitute `guided`, `source` or `search` for the other arms. Pipe the answer array to `python3 -B experiments/decision_ownership.py score delta 1`. Strip Markdown delimiters before scoring. The expanded-preview probe is excluded from the CLI. Scores compare to the complete policy even when the evidence is incomplete, so abstaining can be appropriate. Repeated tasks, fixed ordering within each pass and a single domain limit generalization. This tests supplied instructions and table values, without measuring skill discovery or production code quality.
+
+### Can an agent find the skill and implement the policy?
+
+Run `python3 -B experiments/decision_ownership.py stage delta 1 --workspace /tmp/uth-ownership` with an absent directory. Repeat for each owner and history in a fresh directory. The command prints the task and creates an archive worker, its README and both sets of decisions. The empty Git markers model checkout boundaries only. Git history and status are unavailable.
+
+Set an isolated UTH_HOME and index the trusted skill directory with `uth index /absolute/path/to/skills`. From the workspace run `uth docs index atlas delta`. Make the candidate UTH available on PATH, put the bundled AGENT-INSTRUCTIONS.md in the isolated Codex home's AGENTS.md and give a fresh participant the printed task. Keep the experiment code and answers outside the workspace. Record whether the skill text was actually returned. Inspect the implementation before running it in isolation. Call retention_days for North then South, ordinary then pilot in each region. Pass the resulting JSON array to `python3 -B experiments/decision_ownership.py score delta 1` with the corresponding owner and history. Check the interface and compare project files separately.
+
+Eight fresh GPT-5.6 Sol sessions covered both owners and both histories with each of two skill texts. The task named no tools. All eight read `uth show wiki-check` and received the default-preservation rule. Each changed only archive.py among the fixture's project files. After inspection, isolated Python runs using named arguments returned all 16 expected values per arm. The skill response measured 7,638 characters for the detailed text and 3,797 for the compact text. One compact session lacked the separate harness-audit skill in its temporary catalog. Some local commands failed, including Git checks without a repository. These runs do not isolate total context, token savings or the effect of using a skill compared with none.
+
+Two additional read-only audits used Delta as owner, an implementation returning 60 for every account and a README link to missing.md. Both found the broken link and the North pilot case requiring 11 days. Neither edited project files. The compact report omitted suggested fixes and classified divergent proposals as drift. The detailed report marked them for verification. Both kept proposals out of the active policy. A single audit per arm cannot establish equivalent reporting quality.

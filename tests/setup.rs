@@ -105,6 +105,10 @@ fn portable_skills_are_discoverable_from_a_clean_home() {
     for (query, id) in [
         ("weekly coding review", "weekly-review"),
         ("wiki drift", "wiki-check"),
+        ("wiki creation", "wiki-check"),
+        ("decision amendments", "wiki-check"),
+        ("ADR review", "wiki-check"),
+        ("documented behavior", "wiki-check"),
         ("harness audit", "harness-audit"),
         ("verification gaps", "harness-audit"),
         ("vertical slice", "development-workflow"),
@@ -132,6 +136,7 @@ fn agent_setup_is_explicit_and_repeatable() {
     assert!(!claude.exists());
     let before = fs::read_to_string(&codex).unwrap();
     assert_eq!(before.matches("uth show wiki-check").count(), 1);
+    assert_eq!(before.matches("wiki/README.md").count(), 1);
     assert!(before.starts_with("My own instructions\n\n## Local discovery (uth)"));
     home.run(&["setup", "--codex", "--claude"]);
     assert_eq!(fs::read_to_string(codex).unwrap(), before);
