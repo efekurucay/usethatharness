@@ -850,6 +850,38 @@ fn compound_name_across_alternatives() {
 }
 
 #[test]
+fn failed_index_builds_preserve_the_resolved_scope() {
+    let c = Case::new("index-rollback");
+    fs::create_dir_all(c.0.join("app/wiki")).unwrap();
+    fs::create_dir_all(c.0.join("manual")).unwrap();
+    fs::write(c.0.join("manual/page.md"), "parent").unwrap();
+    fs::write(c.0.join("app/wiki/page.md"), "local").unwrap();
+    let bad = c.0.join("app/wiki/z.md");
+    let parent = c.call(&["docs", "index", "manual"]);
+    let index = ["docs", "--folder", "app", "index", "app/wiki"];
+    let info = || c.call(&["docs", "--folder", "app", "info"]);
+    let fails = |args: &[&str]| {
+        let output = c.cmd().args(args).output().unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("z.md"));
+    };
+    fs::write(&bad, [0xff]).unwrap();
+    fails(&index);
+    assert_eq!(info()["scope"], parent["scope"]);
+    fs::remove_file(&bad).unwrap();
+    let local = c.call(&index);
+    fs::write(&bad, [0xff]).unwrap();
+    fails(&["docs", "--folder", "app", "refresh"]);
+    assert_eq!(info()["scope"], local["scope"]);
+    let hits = c.call(&["docs", "--folder", "app", "search", "local"]);
+    assert_eq!(hits[0]["excerpt"], "local");
+    assert_eq!(
+        c.call(&["docs", "--folder", "app", "check"])["clean"],
+        false
+    );
+}
+
+#[test]
 fn docs_mark_only_cross_checkout_hits_under_one_index() {
     let c = Case::new("checkout-scope");
     for dir in ["app/.git", "app/src", "app/wiki", "manual/.git"] {
@@ -915,10 +947,22 @@ fn docs_follow_linked_worktrees_with_local_precedence() {
         c.call(&["docs", "--folder", "topic", "search", "main"])[0]["shared_scope"],
         main["scope"]
     );
+    // A worktree can inherit an index that also contains its own documents.
+    c.call(&["docs", "--folder", "main", "remove"]);
+    fs::write(c.0.join("topic/wiki/link.md"), "[guide](guide.md)").unwrap();
+    let shared = c.call(&["docs", "index", "main/wiki", "topic/wiki"]);
+    let search = || c.call(&["docs", "--folder", "topic", "search", "topic"]);
+    let related = || c.call(&["docs", "--folder", "topic", "related", "topic/wiki/link.md"]);
+    assert_eq!(search()[0]["shared_scope"], shared["scope"]);
+    assert_eq!(related()[0]["shared_scope"], shared["scope"]);
     let repo = index("main/repo");
     assert_eq!(info()["scope"], repo["scope"]);
     let local = index("topic");
     assert_eq!(info()["scope"], local["scope"]);
+    for hits in [search(), related()] {
+        assert_eq!(hits.as_array().unwrap().len(), 1);
+        assert!(hits[0].get("shared_scope").is_none());
+    }
 }
 
 #[test]
@@ -1082,6 +1126,69 @@ fn decision_notices_follow_explicit_clauses_without_spreading_to_neighbors() {
 }
 
 #[test]
+fn decision_notices_bind_only_to_direct_targets() {
+    let c = Case::new("direct-targets");
+    let wiki = c.0.join("wiki");
+    fs::create_dir(&wiki).unwrap();
+    for id in ["001", "002", "003"] {
+        fs::write(wiki.join(format!("ADR-{id}.md")), format!("policy{id}")).unwrap();
+    }
+    let mut n = 10;
+    for verb in ["amends", "supersedes"] {
+        for prefix in ["", "ADR-001 and "] {
+            for target in [
+                "[draft][1]",
+                "[draft]",
+                "[direct](ADR-002.md)",
+                "[policy [EU]](ADR-002.md)",
+                "ADR-002",
+            ] {
+                n += 1;
+                fs::write(
+                    wiki.join(format!("ADR-{n}.md")),
+                    format!("This {verb} {prefix}{target}; [other](ADR-003.md) remains."),
+                )
+                .unwrap();
+            }
+        }
+    }
+    c.call(&["docs", "index", "wiki"]);
+    for (id, expected) in [("003", 0), ("001", 10), ("002", 12)] {
+        let hits = c.call(&["docs", "search", &format!("policy{id}")]);
+        assert_eq!(hits.as_array().unwrap().len(), 1);
+        let edges = c.call(&[
+            "docs",
+            "related",
+            &format!("wiki/ADR-{id}.md"),
+            "--review",
+            "--limit",
+            "20",
+        ]);
+        let rows = edges.as_array().unwrap();
+        assert_eq!(rows.len(), if expected == 0 { 20 } else { expected });
+        if expected == 0 {
+            assert!(hits[0].get("indexed_notices").is_none());
+        } else {
+            assert_eq!(hits[0]["indexed_notices"], expected);
+        }
+        for row in rows {
+            if expected == 0 {
+                assert!(row.get("relation").is_none());
+            } else {
+                let verb = row["relation"].as_str().unwrap();
+                assert!(matches!(verb, "amends" | "supersedes"));
+                assert!(
+                    row["text"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with(&format!("This {verb} "))
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn decision_notices_resume_after_matching_or_longer_fences() {
     let c = Case::new("decision-fences");
     let wiki = c.0.join("wiki");
@@ -1096,6 +1203,82 @@ fn decision_notices_resume_after_matching_or_longer_fences() {
     let edges = c.call(&["docs", "related", "wiki/ADR-001.md", "--review"]);
     assert_eq!(edges[0]["relation"], "supersedes");
     assert_eq!(edges[0]["source_line"], 6);
+}
+
+#[test]
+fn review_requires_an_index_that_distinguishes_source_lines() {
+    let c = Case::new("decision-schema");
+    let wiki = c.0.join("wiki");
+    fs::create_dir(&wiki).unwrap();
+    fs::write(wiki.join("ADR-001.md"), "quota").unwrap();
+    c.call(&["docs", "index", "wiki"]);
+    let file = fs::read_dir(c.0.join(".uth/docs"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    rusqlite::Connection::open(file).unwrap().execute_batch(
+        "DROP TABLE notices;
+         CREATE TABLE notices(dst TEXT, src TEXT, line INTEGER, relation TEXT, PRIMARY KEY(dst,src));"
+    ).unwrap();
+    let search = ["docs", "search", "quota"];
+    assert!(
+        c.call(&search)[0]["decision_review"]
+            .as_str()
+            .unwrap()
+            .contains("refresh")
+    );
+    let review = ["docs", "related", "wiki/ADR-001.md", "--review"];
+    let fail = c.cmd().args(review).output().unwrap();
+    assert!(!fail.status.success());
+    assert!(String::from_utf8_lossy(&fail.stderr).contains("refresh"));
+    c.call(&["docs", "refresh"]);
+    assert!(c.call(&search)[0].get("decision_review").is_none());
+    assert_eq!(c.call(&review), serde_json::json!([]));
+}
+
+#[test]
+fn review_preserves_multiple_clauses_without_displacing_other_sources() {
+    let c = Case::new("decision-multiple");
+    let wiki = c.0.join("wiki");
+    fs::create_dir(&wiki).unwrap();
+    fs::write(wiki.join("ADR-001.md"), "quota").unwrap();
+    let source = wiki.join("ADR-002.md");
+    fs::write(
+        &source,
+        "See ADR-001\nAmends: ADR-001 item 2\n~~~\nSupersedes: ADR-001\n~~~\nThis supersedes [rule](ADR-001.md) item 3.\nThis amends ADR-001 item 4.",
+    ).unwrap();
+    fs::write(wiki.join("ADR-003.md"), "Amends: ADR-001 item 5").unwrap();
+    c.call(&["docs", "index", "wiki"]);
+    let review = [
+        "docs",
+        "related",
+        "wiki/ADR-001.md",
+        "--review",
+        "--limit",
+        "2",
+    ];
+    let rows = c.call(&review);
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    assert_eq!(rows[0]["source_line"], 2);
+    assert_eq!(rows[0]["relation"], "amends");
+    assert_eq!(rows[0]["additional_declarations"], 2);
+    assert_eq!(rows[0]["next_source_line"], 6);
+    assert!(rows[1]["file"].as_str().unwrap().ends_with("ADR-003.md"));
+    assert!(rows[1].get("additional_declarations").is_none());
+    assert_eq!(
+        c.call(&["docs", "search", "quota"])[0]["indexed_notices"],
+        2
+    );
+    let normal = c.call(&["docs", "related", "wiki/ADR-001.md"]);
+    assert!(normal[0].get("additional_declarations").is_none());
+    fs::write(source, "Amends: ADR-001 item 2").unwrap();
+    assert!(!c.cmd().args(review).output().unwrap().status.success());
+    c.call(&["docs", "refresh"]);
+    let refreshed = c.call(&review);
+    assert!(refreshed[0].get("additional_declarations").is_none());
+    assert!(refreshed[0].get("next_source_line").is_none());
 }
 
 #[test]

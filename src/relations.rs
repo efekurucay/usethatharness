@@ -26,11 +26,24 @@ fn is_decision(file: &Path) -> bool {
 }
 
 fn reference(text: &str) -> Option<(&str, &str)> {
-    if let Some((_, link)) = text.strip_prefix('[').and_then(|t| t.split_once("](")) {
-        return link.split_once(')');
+    if let Some(label) = text.strip_prefix('[') {
+        let mut chars = label.chars();
+        let mut depth = 0;
+        while let Some(ch) = chars.next() {
+            match ch {
+                '\\' => {
+                    chars.next()?;
+                }
+                '[' => depth += 1,
+                ']' if depth == 0 => return chars.as_str().strip_prefix('(')?.split_once(')'),
+                ']' => depth -= 1,
+                _ => {}
+            }
+        }
+        return None;
     }
     let id = text
-        .split([' ', '.', ',', ':', '`', ')', '\'', '’'])
+        .split([' ', '.', ',', ';', ':', '`', ')', '\'', '’'])
         .next()?;
     (adr(id) == Some(id)).then(|| (id, &text[id.len()..]))
 }
@@ -266,7 +279,7 @@ pub fn attach_decisions(db: &Connection, hits: &mut [Value], indexed: bool) -> R
     }
     let paths = serde_json::to_string(&files)?;
     let count = if indexed {
-        "(SELECT count(*) FROM notices WHERE dst=d.file)"
+        "(SELECT count(DISTINCT src) FROM notices WHERE dst=d.file)"
     } else {
         "NULL"
     };
@@ -305,8 +318,13 @@ pub fn related(db: &Connection, file: &Path, limit: usize, review: bool) -> Resu
     );
     let (join, columns, priority) = if review {
         (
-            "LEFT JOIN notices n ON n.dst=?1 AND n.src=l.src AND l.dst=?1",
-            "coalesce(n.line,l.line),n.relation",
+            "LEFT JOIN (
+                SELECT src,line,relation,row_number() OVER w AS ordinal,
+                       lead(line) OVER w AS next_line,
+                       count(*) OVER (PARTITION BY src) AS total
+                FROM notices WHERE dst=?1 WINDOW w AS (PARTITION BY src ORDER BY line)
+             ) n ON n.src=l.src AND l.dst=?1 AND n.ordinal=1",
+            "coalesce(n.line,l.line),n.relation,n.next_line,n.total",
             "n.src IS NOT NULL DESC,",
         )
     } else {
@@ -346,6 +364,10 @@ pub fn related(db: &Connection, file: &Path, limit: usize, review: bool) -> Resu
                 .chars()
                 .take(240)
                 .collect();
+            if let Some(next_line) = row.get::<_, Option<usize>>(6)? {
+                edge["additional_declarations"] = json!(row.get::<_, usize>(7)? - 1);
+                edge["next_source_line"] = json!(next_line);
+            }
             edge["relation"] = json!(relation);
             edge["text"] = json!(excerpt);
         }

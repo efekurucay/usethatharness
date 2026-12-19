@@ -13,6 +13,8 @@ Trigger on evidence at any step, even on a small fix. A repeated symptom warrant
 
 For this embedded check, inspect only the failing path, nearest example and relevant verification. Reuse evidence already collected. Apply the smallest authorized prevention inside the task, such as a failing regression case followed by a fix. Preserve read-only requests. Report unrelated risks separately and resume the original task without a separate audit report or approval cycle. Stop if the same investigation produces no new evidence. Use the full process below for a dedicated audit.
 
+When a green test missed a bug, verify the regression test itself during authorized edits. Prefer replaying the failing revision. If unavailable, try one plausible fault in an isolated disposable copy with synthetic inputs. Establish a passing baseline, require the intended assertion to fail, then confirm the fix passes with a neighboring valid case. Compilation errors, timeouts and unrelated failures are inconclusive. Skip fault injection when isolation is unavailable or the check has external effects.
+
 ## Scope and mode
 
 Honor local instructions and the user's boundaries. Infer the mode from intent. No special syntax is required.

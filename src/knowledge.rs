@@ -94,18 +94,25 @@ fn worktree_main(root: &Path) -> Option<PathBuf> {
     Some(common.parent()?.to_owned())
 }
 
-fn resolve(base: &Path, dir: &Path) -> Option<PathBuf> {
+// An index above both checkouts can still be selected via the worktree backlink.
+fn resolve(base: &Path, dir: &Path) -> Option<(PathBuf, bool)> {
+    // SQLite can leave a zero-byte file after the first transaction rolls back.
+    let indexed = |folder: &Path| {
+        db_path(base, folder)
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() > 0)
+    };
     let mut inside_repo = false;
     for p in dir.ancestors() {
-        if db_path(base, p).is_file() {
-            return Some(p.to_owned());
+        if indexed(p) {
+            return Some((p.to_owned(), false));
         }
         if !inside_repo && p.join(".git").exists() {
             if let Some(main) = worktree_main(p) {
                 return main
                     .ancestors()
-                    .find(|a| db_path(base, a).is_file())
-                    .map(Path::to_owned);
+                    .find(|a| indexed(a))
+                    .map(|a| (a.to_owned(), true));
             }
             inside_repo = true;
         }
@@ -145,7 +152,7 @@ fn build(db: &mut Connection, roots: Vec<PathBuf>, scope: &Path) -> Result<Value
     CREATE TABLE documents(file TEXT PRIMARY KEY,digest BLOB,decision TEXT);
     CREATE TABLE links(src TEXT,dst TEXT,line INTEGER,PRIMARY KEY(src,dst));
     CREATE INDEX backlinks ON links(dst);
-    CREATE TABLE notices(dst TEXT,src TEXT,line INTEGER,relation TEXT,PRIMARY KEY(dst,src));
+    CREATE TABLE notices(dst TEXT,src TEXT,line INTEGER,relation TEXT,PRIMARY KEY(dst,src,line));
     CREATE VIRTUAL TABLE passages USING fts5(title,body,content='');
     CREATE TABLE sources(id INTEGER PRIMARY KEY,file TEXT,line INTEGER,digest BLOB);
     CREATE TABLE IF NOT EXISTS config(roots TEXT); DELETE FROM config;",
@@ -225,7 +232,7 @@ pub fn handle(base: &Path, args: Docs) -> Result<Value> {
         fs::remove_file(db_path(base, &dir))?;
         return Ok(json!({"removed":dir}));
     }
-    let resolved = resolve(base, &dir).context(
+    let (resolved, inherited) = resolve(base, &dir).context(
         "No local index here. Run uth docs index <wiki-directory> from the project root",
     )?;
     let scope = resolved.as_path();
@@ -234,7 +241,7 @@ pub fn handle(base: &Path, args: Docs) -> Result<Value> {
     let roots: Vec<PathBuf> = serde_json::from_str(&raw)?;
     let (graph, notices): (bool, bool) = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='documents'),
-                EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='notices')",
+                EXISTS(SELECT 1 FROM pragma_table_info('notices') WHERE name='line' AND pk>0)",
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
@@ -322,7 +329,6 @@ pub fn handle(base: &Path, args: Docs) -> Result<Value> {
         _ => unreachable!(),
     }?;
     if let Value::Array(hits) = &mut result {
-        let inherited = !dir.starts_with(scope);
         let active = checkout_below(&dir, scope);
         for hit in hits {
             let folder = Path::new(hit["file"].as_str().context("Invalid document path")?)
