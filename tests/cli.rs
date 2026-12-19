@@ -433,7 +433,13 @@ impl Server {
         s.set_read_timeout(Some(std::time::Duration::from_secs(10)))
             .unwrap();
         let method = if body.is_empty() { "GET" } else { "POST" };
-        write!(s,"{method} {route} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {headers}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",self.1,body.len()).unwrap();
+        // A read-only endpoint may reply as soon as it receives the headers.
+        let request = format!(
+            "{method} {route} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {headers}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            self.1,
+            body.len()
+        );
+        s.write_all(request.as_bytes()).unwrap();
         let mut raw = String::new();
         s.read_to_string(&mut raw).unwrap();
         assert!(raw.starts_with(&format!("HTTP/1.1 {expected} ")), "{raw}");
@@ -882,6 +888,118 @@ fn failed_index_builds_preserve_the_resolved_scope() {
 }
 
 #[test]
+fn docs_keep_ranked_excerpts_inside_their_passages() {
+    let c = Case::new("passage-boundaries");
+    let wiki = c.0.join("wiki");
+    fs::create_dir(&wiki).unwrap();
+    let policy = wiki.join("policy.md");
+    fs::write(
+        &policy,
+        format!(
+            "# Quota\n{}\n   \nApproved limit 5\n# Proposal\nQuota limit 9\n",
+            "x".repeat(2800)
+        ),
+    )
+    .unwrap();
+    fs::write(wiki.join("other.md"), "Quota limit\n# Other\nUnrelated").unwrap();
+    c.call(&["docs", "index", "wiki"]);
+    let hits = c.call(&["docs", "search", "quota", "--limit", "4"]);
+    let rows = hits.as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    let ranked: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            let file = std::path::Path::new(r["file"].as_str().unwrap());
+            (
+                file.file_name().unwrap().to_str().unwrap(),
+                r["line"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ranked,
+        [
+            ("policy.md", 1),
+            ("policy.md", 4),
+            ("other.md", 1),
+            ("policy.md", 6)
+        ]
+    );
+    assert_eq!(rows[1]["excerpt"], "Approved limit 5");
+    assert_eq!(rows[2]["excerpt"], "Quota limit");
+    assert_eq!(rows[3]["excerpt"], "Quota limit 9");
+    let first = c.call(&["docs", "search", "quota", "--limit", "1"]);
+    assert_eq!(first[0], rows[0]);
+    fs::write(&policy, "Quota changed").unwrap();
+    let changed = c
+        .cmd()
+        .args(["docs", "search", "quota", "--limit", "4"])
+        .output()
+        .unwrap();
+    assert!(!changed.status.success());
+    assert!(String::from_utf8_lossy(&changed.stderr).contains("Source changed"));
+}
+
+#[test]
+fn docs_keep_same_section_context_across_chunk_boundaries() {
+    let c = Case::new("section-continuation");
+    let wiki = c.0.join("wiki");
+    fs::create_dir(&wiki).unwrap();
+    fs::write(
+        wiki.join("policy.md"),
+        format!(
+            "{}\nApproved quota:\n22 per account.\n# Future\nProposed limit 26.",
+            "x".repeat(2798)
+        ),
+    )
+    .unwrap();
+    c.call(&["docs", "index", "wiki"]);
+    let hits = c.call(&["docs", "search", "quota"]);
+    assert_eq!(hits[0]["line"], 2);
+    assert_eq!(hits[0]["excerpt"], "Approved quota:\n22 per account.");
+}
+
+#[test]
+fn docs_respect_fenced_comments_and_title_only_matches() {
+    let c = Case::new("title-and-fence");
+    let wiki = c.0.join("wiki");
+    fs::create_dir(&wiki).unwrap();
+    fs::write(
+        wiki.join("sample.md"),
+        format!(
+            "{}\n```\nneedle\n# comment\nvalue\n```\n# Outside\nOther",
+            "x".repeat(2794)
+        ),
+    )
+    .unwrap();
+    fs::write(
+        wiki.join("policy.md"),
+        format!(
+            "# Allowance\n{}\nBounded rule {}\nAllowance details",
+            "x".repeat(2800),
+            "y".repeat(2800)
+        ),
+    )
+    .unwrap();
+    c.call(&["docs", "index", "wiki"]);
+    let sample = c.call(&["docs", "search", "needle"]);
+    assert_eq!(sample[0]["excerpt"], "needle\n# comment\nvalue\n```");
+    let hits = c.call(&["docs", "search", "allowance"]);
+    let continuation = hits
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["line"] == 3)
+        .unwrap();
+    assert!(
+        continuation["excerpt"]
+            .as_str()
+            .unwrap()
+            .starts_with("Bounded rule")
+    );
+}
+
+#[test]
 fn docs_mark_only_cross_checkout_hits_under_one_index() {
     let c = Case::new("checkout-scope");
     for dir in ["app/.git", "app/src", "app/wiki", "manual/.git"] {
@@ -1186,6 +1304,69 @@ fn decision_notices_bind_only_to_direct_targets() {
             }
         }
     }
+}
+
+#[test]
+fn decision_headers_end_on_line_twenty_but_explicit_sentences_remain_valid() {
+    let c = Case::new("decision-header");
+    let wiki = c.0.join("wiki");
+    fs::create_dir(&wiki).unwrap();
+    fs::write(wiki.join("ADR-001.md"), "quota").unwrap();
+    fs::write(
+        wiki.join("ADR-002.md"),
+        format!(
+            "{}Status: Accepted. Amends ADR-001\nSupersedes: ADR-001\nThis amends ADR-001.",
+            "\n".repeat(19)
+        ),
+    )
+    .unwrap();
+    fs::write(
+        wiki.join("ADR-003.md"),
+        format!("{}Status: Proposed. Supersedes ADR-001", "\n".repeat(20)),
+    )
+    .unwrap();
+    c.call(&["docs", "index", "wiki"]);
+    let rows = c.call(&["docs", "related", "wiki/ADR-001.md", "--review"]);
+    assert_eq!(rows[0]["source_line"], 20);
+    assert_eq!(rows[0]["decision_status"], "Accepted. Amends ADR-001");
+    assert_eq!(rows[0]["additional_declarations"], 1);
+    assert_eq!(rows[0]["next_source_line"], 22);
+    assert_eq!(rows.as_array().unwrap().len(), 2);
+    assert!(rows[1].get("relation").is_none());
+    assert!(rows[1]["decision_status"].is_null());
+}
+
+#[test]
+fn decision_notice_targets_survive_horizontal_spacing() {
+    let c = Case::new("decision-spacing");
+    let wiki = c.0.join("wiki");
+    fs::create_dir(&wiki).unwrap();
+    for id in ["001", "002", "003"] {
+        fs::write(wiki.join(format!("ADR-{id}.md")), format!("policy{id}")).unwrap();
+    }
+    for (i, gap) in [" ", "\t", "  ", " \t "].into_iter().enumerate() {
+        let body = format!(
+            "Amends:{gap}ADR-001{gap}and{gap}ADR-002{gap}item 2. ADR-003 remains.\n\
+             This supersedes ADR-003-extra.\nThis amends ADR-003_file.md"
+        );
+        fs::write(wiki.join(format!("ADR-1{i}.md")), body).unwrap();
+    }
+    for (i, verb) in ["amends", "supersedes"].into_iter().enumerate() {
+        fs::write(
+            wiki.join(format!("ADR-2{i}.md")),
+            format!(
+                "This {verb}\tADR-001 and\tADR-002.\nThis {verb}ADR-003.\nThis {verb} ADR-003?"
+            ),
+        )
+        .unwrap();
+    }
+    c.call(&["docs", "index", "wiki"]);
+    for id in ["001", "002"] {
+        let hits = c.call(&["docs", "search", &format!("policy{id}")]);
+        assert_eq!(hits[0]["indexed_notices"], 6);
+    }
+    let other = c.call(&["docs", "search", "policy003"]);
+    assert!(other[0].get("indexed_notices").is_none());
 }
 
 #[test]

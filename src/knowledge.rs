@@ -1,10 +1,11 @@
-use crate::catalog::alternatives;
+use crate::{catalog::alternatives, relations::markdown_lines};
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -142,6 +143,29 @@ fn inventory(roots: &[PathBuf], scope: &Path) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+fn is_heading(line: &str) -> bool {
+    line.starts_with('#') && line.trim_start_matches('#').starts_with(' ')
+}
+
+fn excerpt_start<'a>(
+    lines: impl Iterator<Item = (&'a str, bool)>,
+    phrases: &[String],
+) -> (usize, usize) {
+    let mut first_text = None;
+    for (offset, (line, _)) in lines.enumerate() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        first_text.get_or_insert(offset);
+        let lower = line.to_lowercase();
+        if let Some(pos) = phrases.iter().filter_map(|q| lower.find(q)).min() {
+            return (offset, lower[..pos].chars().count().saturating_sub(90));
+        }
+    }
+    // Full-text search also matches inherited headings and normalized tokens.
+    (first_text.unwrap_or(0), 0)
+}
+
 fn build(db: &mut Connection, roots: Vec<PathBuf>, scope: &Path) -> Result<Value> {
     let files = inventory(&roots, scope)?;
     let links = crate::relations::Links::new(&files, &roots, scope);
@@ -172,16 +196,10 @@ fn build(db: &mut Connection, roots: Vec<PathBuf>, scope: &Path) -> Result<Value
             let mut title = String::new();
             let mut body = String::new();
             let mut first = 1;
-            let mut fenced = false;
-            for (i, line) in text.lines().map(Some).chain([None]).enumerate() {
-                let last = line.is_none();
-                let line = line.unwrap_or_default();
-                if line.trim_start().starts_with("```") {
-                    fenced = !fenced
-                }
-                let heading = !fenced
-                    && line.starts_with('#')
-                    && line.trim_start_matches('#').starts_with(' ');
+            for (i, entry) in markdown_lines(&text).map(Some).chain([None]).enumerate() {
+                let last = entry.is_none();
+                let (line, fenced) = entry.unwrap_or_default();
+                let heading = !fenced && is_heading(line);
                 if last || heading || body.len() >= 2800 {
                     if !body.trim().is_empty() {
                         count += 1;
@@ -275,51 +293,65 @@ pub fn handle(base: &Path, args: Docs) -> Result<Value> {
                 .map(|s| format!("\"{}\"", s.replace('"', "\"\"")))
                 .collect::<Vec<_>>()
                 .join(" OR ");
-            let mut stmt=db.prepare("SELECT file,line,digest FROM passages JOIN sources ON sources.id=passages.rowid WHERE passages MATCH ? ORDER BY bm25(passages,5,1),sources.id LIMIT ?")?;
+            // Consecutive source IDs follow the file's passage boundaries, including headings.
+            let mut stmt = db.prepare(
+                "SELECT s.file,s.line,s.digest,n.line FROM passages
+                 JOIN sources s ON s.id=passages.rowid
+                 LEFT JOIN sources n ON n.id=s.id+1 AND n.file=s.file
+                 WHERE passages MATCH ? ORDER BY bm25(passages,5,1),s.id LIMIT ?",
+            )?;
             let mut rows = stmt.query(params![expr, limit])?;
+            let mut groups = BTreeMap::new();
             let mut hits = vec![];
             while let Some(row) = rows.next()? {
                 let file = PathBuf::from(row.get::<_, String>(0)?);
+                let line: usize = row.get(1)?;
+                let digest: Vec<u8> = row.get(2)?;
+                let next: Option<usize> = row.get(3)?;
+                ensure!(
+                    line > 0 && next.is_none_or(|end| end > line),
+                    "Invalid passage boundaries. Run uth docs refresh"
+                );
+                groups
+                    .entry(file)
+                    .or_insert_with(Vec::new)
+                    .push((hits.len(), line, digest, next));
+                hits.push(Value::Null);
+            }
+            // Keep only one document in memory and return its excerpts at their original ranks.
+            for (file, mut passages) in groups {
                 ensure!(
                     file.canonicalize().ok().as_ref() == Some(&file),
                     "Source moved. Run uth docs refresh"
                 );
-                let line: usize = row.get(1)?;
                 let text = fs::read_to_string(&file)?;
-                ensure!(
-                    Sha256::digest(text.as_bytes())[..] == row.get::<_, Vec<u8>>(2)?,
-                    "Source changed. Run uth docs refresh"
-                );
-                let mut bytes = 0;
-                let offset = text
-                    .lines()
-                    .skip(line - 1)
-                    .take_while(|line| {
-                        let include = bytes < 2800;
-                        bytes += line.len() + 1;
-                        include
-                    })
-                    .position(|line| {
-                        let lower = line.to_lowercase();
-                        phrases.iter().any(|q| lower.contains(q))
-                    })
-                    .unwrap_or(0);
-                let line = line + offset;
-                let excerpt = text
-                    .lines()
-                    .skip(line - 1)
-                    .take(12)
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let lower = excerpt.to_lowercase();
-                let start = phrases
-                    .iter()
-                    .filter_map(|q| lower.find(q))
-                    .min()
-                    .map(|pos| lower[..pos].chars().count().saturating_sub(90))
-                    .unwrap_or(0);
-                let hit = json!({"file":file,"line":line,"excerpt":excerpt.chars().skip(start).take(640).collect::<String>()});
-                hits.push(hit);
+                let digest = Sha256::digest(text.as_bytes());
+                passages.sort_unstable_by_key(|p| p.1);
+                let mut source = markdown_lines(&text);
+                let mut position = 1;
+                for (rank, first, expected, next) in passages {
+                    ensure!(
+                        digest[..] == expected,
+                        "Source changed. Run uth docs refresh"
+                    );
+                    source.by_ref().take(first - position).for_each(drop);
+                    position = first;
+                    let length = next.unwrap_or(usize::MAX) - first;
+                    let (offset, start) = excerpt_start(source.clone().take(length), &phrases);
+                    // A size split can separate a label from its value.
+                    let excerpt = source
+                        .clone()
+                        .enumerate()
+                        .skip(offset)
+                        .take(12)
+                        .take_while(|(i, (line, fenced))| {
+                            *i < length || *fenced || !is_heading(line)
+                        })
+                        .map(|(_, (line, _))| line)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    hits[rank] = json!({"file":file,"line":first+offset,"excerpt":excerpt.chars().skip(start).take(640).collect::<String>()});
+                }
             }
             if graph {
                 crate::relations::attach_decisions(&db, &mut hits, notices)?;

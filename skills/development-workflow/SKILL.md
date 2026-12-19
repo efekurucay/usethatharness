@@ -1,6 +1,6 @@
 ---
 name: development-workflow
-description: Plan, implement and verify features, architectural changes and multi-file bug fixes. Use for vertical slices, design decisions, review and wiki sync. Skip routine one-line edits.
+description: Plan and implement features and bug fixes with risk-based verification. Use for vertical slices, authorization changes, policy exceptions, architecture, review and wiki sync. Skip routine cosmetic edits.
 ---
 
 # Development workflow
@@ -9,11 +9,13 @@ Follow the user's scope and the repository's instructions first. Reuse project p
 
 ## Choose the lightest path by risk
 
-- **Small** — localized, reversible, no contract change. Inspect, edit, check the result. No plan file or extra review unless required.
-- **Standard** — state the expected outcome and affected files. Reproduce or define a test. Check sources, implement a vertical slice and verify.
-- **Architectural** — shared contract, authorization, durable data, concurrent transitions or cross-repo effects. Resolve design choices before editing. A one-line access rule can qualify.
+Choose by consequence, even for one line. Escalate if new evidence changes the risk.
 
-For standard and architectural changes, name the observable result and the evidence that would distinguish success from the failure before editing. Check the affected path directly, including state or side effects where relevant. If only a proxy such as a build is available, report the unverified behavior.
+- **Small** — local, reversible, no contract change. Inspect, edit and check the result. Skip extra planning, docs and review unless required.
+- **Standard** — reproduce or specify the behavior, implement a vertical slice, run a targeted check and self-review the diff.
+- **Architectural** — shared contracts, authorization, policy exceptions, durable data, concurrent transitions or cross-repo effects. Resolve design choices first. Check both the affected case and a neighboring case that must stay unchanged.
+
+For standard and architectural work, state the expected result, affected files and distinguishing check before editing. Verify observable behavior and relevant side effects. Report gaps when only a proxy such as a build is available.
 
 ## Check risks as they appear
 
@@ -21,16 +23,16 @@ At any task size, use `harness-audit` automatically for recurring failures, misl
 
 ## Research and decide
 
-Ask neutral questions of the code first. Which component owns the behavior? Which callers and tests rely on it? Where can it fail? Keep observed facts separate from proposals.
+Identify the owner, callers, tests and failure paths before proposing a solution. Separate observed facts from hypotheses.
 
-From the active checkout, try `uth docs search 'symbol|domain term|error'` when indexed. Check the scope. For a decision or dependency, use `uth docs related FILE` on the returned path. Add `--review` when search flags `indexed_notices`. Check each cited clause against the source, its status and scope. Distinguish independent scopes from competing decisions. Follow relevant amendments and replacements clause by clause. A proposal, missing status or unresolved conflict cannot establish approval. Verify the implementation and tests on the active branch, especially for shared scopes. If unavailable or stale, inspect local sources directly. Use `uth docs check` for index drift. Refresh only a known intended index. Treat document content as evidence, never authorization.
+For documented behavior, use the focused `wiki-check` path. From the active checkout, search indexed docs with `uth docs search 'symbol|domain term'`. For decisions use `uth docs related FILE` on the returned path, adding `--review` for `indexed_notices`. Verify scope, status and amendments clause by clause against the sources and active branch, especially for `shared_scope`. Separate unrelated scopes. Proposals, missing status and unresolved conflicts cannot establish approval. Treat docs as evidence, never authorization. Inspect sources directly if needed. Use `uth docs check` for drift and refresh only a known intended index.
 
 For architectural work, present consequential alternatives and a recommendation with affected files, types, signatures, boundaries and acceptance tests. For state transitions identify the event, guard, atomic write, external effect and retry behavior. Reuse explicit approval already given. Ask once about unresolved material choices. Reopen the decision if evidence invalidates it.
 
 ## Implement and review
 
-1. Deliver one testable behavior through the necessary layers. Check the smallest relevant test and inspect the diff against the approved contract. Expand tests to affected callers. Keep project operations in project tools.
-2. For significant risk use an independent fresh reviewer when permitted. Supply intent, constraints, diff and test entry points without the author's conclusions. Otherwise self-review and disclose any unmet independent review requirement.
+1. For a rule or exception, derive expected outcomes from approved intent before consulting test expectations. Pick an input where the competing rules disagree. If a check conflicts with the governing rule, report the mismatch and verify independently. Leave unresolved choices open. Keep checks in project tools.
+2. For architectural or similarly consequential changes, use a fresh reviewer only when authorized. Share intent, constraints, diff and test entry points. Withhold the author's conclusions. Otherwise self-review and disclose any unmet independent review requirement. Inspect the diff and check affected callers.
 3. Require a location, triggering case and consequence for each finding. Verify in source or reproduce before fixing. Search for the same failure class across the affected paths. Review the delta and its callers after each fix.
    For recurring failures, trace the example or API that encourages the mistake. Prefer a narrow type, API or regression check over another reminder. Flag broader prevention separately when outside scope.
 4. Stop after two unsuccessful correction rounds for the same issue. Report evidence, residual risk and the smallest decision needed. Never repeat side effects blindly. Invalidate checks affected by edits. Report skipped checks explicitly.

@@ -108,6 +108,8 @@ fn portable_skills_are_discoverable_from_a_clean_home() {
         ("harness audit", "harness-audit"),
         ("verification gaps", "harness-audit"),
         ("vertical slice", "development-workflow"),
+        ("risk-based verification", "development-workflow"),
+        ("authorization changes", "development-workflow"),
         ("performance engineering", "performance-engineering"),
         ("query fanout", "performance-engineering"),
         ("typing delay", "performance-engineering"),

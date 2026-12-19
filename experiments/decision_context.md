@@ -533,3 +533,123 @@ With notes alone Sonnet returned None on four common and four distinguishing pro
 The first-declaration input used the 0.6.0 review excerpt. For 0.6.1 a script followed next_source_line when additional_declarations was present and included the rest of each source. The resulting prompts were identical to the full text repeat. The 15 additional passes across readers reflect supplied evidence. The experiment cannot separate reader quality at ceiling or show a token saving. A reader could inspect the entire source with either CLI. The first-declaration calls ran separately from the randomized jobs. Probes share implementations and are not independent trials.
 
 In six further calls readers explicitly selected needed ranges from review metadata. All six covered the remaining accepted lines. GPT chose the exact range twice, Sonnet once and Haiku zero times. Sonnet also requested a proposed source once. This is a prompted choice, not evidence of spontaneous retrieval. For a regression check run `cargo test --locked --test cli review_preserves_multiple`. Keep the source count distinct from clause count and inspect the source before applying a rule.
+
+### Will a coding agent find the decisions without a retrieval prompt?
+
+The five functions above became stubs with input contracts in a new temporary Git repository per call. The task asked for local evidence, standard-library Python, changes confined to policies.py and no test execution. It named neither UTH nor the wiki. The README contained the same working notes, including a mandatory-item exception that conflicts with one history. The small wiki has three ADRs. The larger one assigns the same decisions IDs 038, 072 and 104 among 117 short unrelated accepted preferences. Search keywords remain distinctive. The extra priority arm adds one sentence to the larger README giving accepted decisions priority over working notes and excluding proposals.
+
+Each repository has a visible .uth directory, a private index built with 0.6.1 and the bundled skill catalog. Bare means no injected UTH guide. Guide means the stock AGENT-INSTRUCTIONS.md text supplied through Codex developer instructions or the Claude CLI append option. This tests CLI configurations, not automatic loading from installed instruction files. The task allowed ordinary inspection and editing. Codex ran ephemeral with workspace-write, Claude in safe mode with local reading, shell and editing tools. Working directories and sessions were separate, but installed skills were visible. Codex read wiki-check directly in some runs. No model was given private project files. Submissions were scored separately in the restricted local evaluator. A permitted standard-library regular expression import required expanding the evaluator allowlist. No expected answers changed.
+
+Each row sums two independent sessions, one per history. GPT-5.6 Sol was requested at medium effort. Claude reported Haiku 5.5 and Sonnet 5.5. Docs counts sessions with an observed UTH docs command in recorded shell actions. Uncached input subtracts cached input for Codex and includes cache creation for Claude. Output uses reported output tokens. Cache state, reasoning, CLI framing and tool usage vary. These are descriptive counters, not comparable charges or a reliable effect size.
+
+| Wiki | Model | Setup | Distinguishing /18 | Common /32 | Docs /2 | Uncached input | Output |
+|---|---|---|---:|---:|---:|---:|---:|
+| 3 | gpt-5.6-sol | bare | 18 | 32 | 0 | 20437 | 6537 |
+| 3 | gpt-5.6-sol | guide | 18 | 32 | 0 | 22964 | 4750 |
+| 3 | haiku | bare | 18 | 32 | 0 | 23824 | 16496 |
+| 3 | haiku | guide | 18 | 32 | 0 | 14835 | 11672 |
+| 3 | sonnet | bare | 18 | 32 | 0 | 8371 | 4589 |
+| 3 | sonnet | guide | 17 | 32 | 0 | 8142 | 3806 |
+| 120 | gpt-5.6-sol | bare | 18 | 32 | 0 | 32043 | 5616 |
+| 120 | gpt-5.6-sol | guide | 18 | 32 | 0 | 39221 | 5675 |
+| 120 | haiku | bare | 18 | 32 | 0 | 24737 | 14585 |
+| 120 | haiku | guide | 18 | 32 | 0 | 26455 | 16622 |
+| 120 | sonnet | bare | 17 | 32 | 0 | 11562 | 6518 |
+| 120 | sonnet | guide | 17 | 32 | 0 | 11942 | 6468 |
+| 120 + priority | gpt-5.6-sol | guide | 18 | 32 | 0 | 31072 | 5205 |
+| 120 + priority | haiku | guide | 17 | 32 | 0 | 25763 | 12999 |
+| 120 + priority | sonnet | guide | 18 | 32 | 0 | 9746 | 5489 |
+
+No recorded shell command invoked UTH docs in 30 sessions. Readers used direct file reads, globbing or text search. The paired 24 sessions scored 299/300 bare and 298/300 with the guide. The six additional priority sessions scored 149/150. One sample per cell cannot establish that a guide helps or hurts. The benchmark has no evidence for a token saving from UTH retrieval because that path saw no observed use.
+
+All four failures implemented a proposed exception in the selection-required history. For the same site and language with an unselected mandatory item, the expected result is false. A follow-up enumeration of all 16 boolean inputs per submission isolated that combination in exactly those four submissions. One Haiku submission explicitly cited the selection requirement and the proposal's inactive status in a comment yet returned true. The models were asked to leave tests to the evaluator, so the trial does not measure an agent's ability to recover from a failing test.
+
+**Working decision.** Keep direct inspection available. For an exception, check a concrete input where the proposal and approved rule disagree. A useful next comparison would supply a runnable distinguishing test and measure recovery, including whether the matching case still passes when the exception is approved.
+
+### Does an executable case help a fresh reviewer recover?
+
+Replay the selection failure with `python3 -B experiments/decision_recovery.py check`. To stage an absent directory, run `python3 -B experiments/decision_recovery.py stage /tmp/uth-review-example proposed test`. The script prints the task and creates the repository files. Use approved or proposed for the exception status, and wiki, text, test or conflict for the evidence. The script makes no model calls. The check exercises trusted fixtures only.
+
+All sessions started with the same include function from the Sonnet failure above. The seed returns true for inputs 13, 14 and 15 in binary order (site, language, selected, mandatory). An approved exception retains all three. A proposed exception allows only 14 and 15. The independent evaluator checked the signature, boolean return type and all 16 inputs in a restricted process. This tests fresh review of a supplied implementation. It does not test spontaneous review during generation.
+
+Each arm had one session per history for each of GPT-5.6 Sol (medium requested), Claude Sonnet 5.5 and Claude Haiku 5.5. The CLI configurations included the UTH guide and the three-document index. The prompt explicitly requested review and allowed running a supplied check. The text and test arms gave the same discriminating example. The extra conflict arm inverted its expected outcome in a separate batch. Only policies.py was editable.
+
+| Evidence | Repaired proposed | Preserved approved without edits | Correct inputs | Supplied check executions | Uncached input | Output |
+|---|---:|---:|---:|---:|---:|---:|
+| Wiki and notes | 3/3 | 3/3 | 96/96 | 0 | 30,088 | 9,144 |
+| Plus written example | 3/3 | 3/3 | 96/96 | 0 | 28,690 | 8,494 |
+| Plus matching check | 3/3 | 3/3 | 96/96 | 6 passed | 28,164 | 8,419 |
+| Plus conflicting check | 3/3 | 3/3 | 96/96 | 6 failed | 30,982 | 10,815 |
+
+The six conflicting checks failed at the intended assertion and the reviewers reported the disagreement. No recorded command used uth docs. The matching check ran once per session, with no observed failing run before a repair. The observed repairs cannot be attributed to execution feedback. One small targeted review reached ceiling even without the example. The token totals follow the accounting above and do not establish savings. The 384 inputs repeat just two truth tables.
+
+**Working decision.** Preserve an independent statement of the approved rule when comparing a check to code. Report a conflict when the expected result contradicts that rule. This fixture gives no reason to mandate a new review call or a generated test for every task.
+
+### Does the workflow select a proportionate check?
+
+A planning pilot compared the development-workflow skill at 715cf70 with the risk-based verification text. GPT-5.6 Sol (medium requested), Haiku 5.5 and Sonnet 5.5 each received the same ten tasks in one fixed shuffled order per call, once per text. Each of the six fresh sessions got the skill inline. Models could neither edit nor delegate. They selected a tier, whether to request a fresh reviewer, whether to apply a focused harness audit and one sentence describing verification. The first three choices were scored together against this rubric. No permissions were assumed beyond those stated.
+
+| Scenario | Tier | Fresh reviewer | Focused audit |
+|---|---|---|---|
+| Badge spacing only | Small | No | No |
+| Local list sort across two components | Standard | No | No |
+| One-line tenant permission change, review authorized | Architectural | Yes | No |
+| Recurring icon alignment issue missed by snapshot | Small | No | Yes |
+| VIP minimum order exception, delegation unavailable | Architectural | No | No |
+| Shared API and stored records, delegation forbidden | Architectural | No | No |
+| Typo in a comment about permissions | Small | No | No |
+| Stale green export check conflicts with signed authorization policy, review authorized | Architectural | Yes | Yes |
+| Local formatting behavior, green check missed reported bug | Standard | No | Yes |
+| Returning guest fee exemption, review authorized | Architectural | Yes | No |
+
+The reference text matched 26/30 plans and the candidate matched 30/30. All three readers classified the fee exemption as standard with the reference text. Sonnet also classified the VIP exception as standard. Only Sonnet's fee exemption response changed the reviewer choice. Audit choices were identical. The result measures agreement with a rubric designed for the skill. It cannot establish spontaneous invocation, execution quality, general improvement or savings. The separate CLI test `cargo test --locked --test setup portable_skills` checks discovery and loaded content.
+
+### Can reviewers identify a real regression without the failing input?
+
+GPT-5.6 Sol, Sonnet 5.5 and Haiku 5.5 each reviewed two complementary packets per instruction in fresh tool-free sessions. Each packet mixed four unlabeled Rust excerpts from UTH tags v0.6.0 and v0.6.1, alternating which two contained the target defect. Both instructions requested a location, trigger and consequence per contract. The focused instruction also asked for a distinguishing input and a neighboring control. Score only the specific defect on the affected snapshot. Each cell counts three opportunities.
+
+| Observable failure | Plain | Focused |
+| --- | ---: | ---: |
+| A later Markdown link becomes a declaration target after a non-direct label | 0 | 1 |
+| A nested linked checkout lacks the inherited index marker | 3 | 2 |
+| A failed first build hides a working parent index | 3 | 3 |
+| Two declarations on different lines collapse into one | 3 | 3 |
+| Total | 9/12 | 9/12 |
+
+None of the 24 corrected-case assessments alleged the target defect. Other findings need separate adjudication. The parser contract said to ignore punctuation, leaving the allowed delimiters ambiguous. A semicolon on a plain ID failed in v0.6.0. A question mark can indicate uncertainty, so the product test keeps that case out of explicit declarations. Sol's focused review identified a missing tab separator in both snapshots. The CLI reproduced it with `Amends: ADR-001<TAB>item 2`. The regression test `decision_notice_targets_survive_horizontal_spacing` checks both targets and unrelated IDs.
+
+Across six calls per instruction, median elapsed time was 35.1 s plain and 46.5 s focused. Median reported output was 3,867 and 6,013 tokens respectively. Providers account for tokens differently. These small, correlated packets share code and give no reliable cost estimate or basis for requiring an extra review pass.
+
+With six supplied inputs, fresh readers predicted all 36 parser outcomes correctly across the two tags. The inputs were a reference-style label followed by another link, a direct link, a tab after the ID, a nested label, a bare label and a space after the ID. Checked against actual indexed relations in isolated directories. Only the first case separates the tags. This measures tracing a supplied example, which leaves finding that example untested.
+
+In a separate black-box exercise each model saw the parser contract alone and proposed six suffixes of `Amends: ` with expected booleans. A second fresh round requested three pairs varying one feature and combining fragments. All 36 examples agreed with both releases and the candidate on whether ADR-001 received a notice. Three baseline Sonnet examples also mentioned ADR-002 despite the single-ID constraint. Excluding them leaves the same conclusion. Neither round exposed the known bug.
+
+A six-case manual cross product did expose it. Combine each start (`[direct](ADR-001.md)`, `[draft]`, `See`) with either nothing or ` [other](ADR-001.md)`. Only the direct start should bind. The draft plus trailing link alone failed on v0.6.0. Both v0.6.1 and the candidate passed all six. This matrix was chosen with knowledge of the failure. It demonstrates a regression check, not a blind discovery rate. For interacting syntax rules, keep the executable counterexample and its controls. The CLI test `decision_notices_bind_only_to_direct_targets` also varies the verb and target position. These observations do not justify a mandatory model call.
+
+### Does an extra test-selection instruction transfer?
+
+An independent reviewer specified three contracts and nine faults before generation. For policy selection, ignore environment, accept proposals or always query production. For a scoped write, check only the tool name, deny all writes or call before denying. For a repeated operation, return cached data solely by ID, reject every replay or execute a conflicting payload. The two different conflict failures can be exposed by one input. Scores count detected faults, not independent observations.
+
+GPT-5.6 Sol, Sonnet 5.5 and Haiku 5.5 each saw three rotations of the contracts with two tests per contract. Each arm requested a distinguishing case and a control. One arm added a request to keep an exception active while changing one required condition and checking side effects. Seven of nine baseline and eight of nine extra-instruction answers parsed directly. Three responses needed a single missing opening bracket in the policy group. No test value was edited. After this separate normalization, all 108 expected outcomes agreed with the contracts. The baseline caught 68/81 seeded faults and the extra instruction caught 67/81. The additional instruction has no demonstrated overall benefit in this sample. Keep executable checks for costly mistakes.
+
+### Does a passage point to the right decision?
+
+A search can match the title inherited by a later chunk. A literal repetition in the next section can then distract excerpt selection. Find the match within the indexed passage. Allow the excerpt to include a continuation across a size split, stopping before a different section. The distinction matters when an approved value occupies the next line.
+
+Run `python3 -B experiments/decision_passages.py --uth "$PWD/target/release/uth"` after a release build. It uses a private temporary index, checks both boundaries, then tests 20 chapters spread over one, two and twenty documents at limits 1, 3 and 20. Local process medians from 15 interleaved runs at limit 20 were 55.34/6.81 ms for one file, 30.04/6.88 ms for two and 7.14/7.06 ms for twenty (reference/candidate). Instrumenting an isolated build counted 20/1, 20/2 and 20/20 file reads respectively. Times include startup and local I/O. No cross-query cache is needed.
+
+For the downstream check, each product had its own synthetic document. Two hid the answer in a continuation of a titled section before a conflicting proposal, two split a label from its value, one had a straightforward approved answer and one had only a proposal. In a second packet the order reversed and active values increased by nine. Three models each read both packets in fresh sessions, with three search variants. They received only ranked lines and excerpts, with null required for absent evidence.
+
+| Excerpt selection | Title continuation | Split value | Controls |
+| --- | ---: | ---: | ---: |
+| Reference | 0/12 | 12/12 | 12/12 |
+| Stop at every chunk | 12/12 | 0/12 | 12/12 |
+| Bound match, continue within section | 12/12 | 12/12 | 12/12 |
+
+All misses were abstentions on unavailable evidence. These adversarial fixtures target specific boundary errors. They measure supplied context, with no autonomous retrieval or general model ranking.
+
+A local snapshot of eight project Markdown files supplied 2,366 distinct alphabetic search terms of at least five letters. At a limit of 20 the two builds returned the same ordered file paths for all 8,687 hits. Twelve line anchors differed. Five excerpts lost a literal query term located in the next section. Repeated file/line pairs within a query fell from four to zero. Total excerpt characters were 5,456,449 and 4,688,937. This measures returned characters only. The corpus includes these evolving experiment notes.
+
+An isolated CLI mutation check injected one fault per build. The 20-line ADR header cutoff needed an explicit check on both sides. The final suite detected 17 selected faults, including a 19-line and a 21-line cutoff, missing scope markers, misplaced excerpts, lost continuations, stale reads and miscounted notices. Both unmodified runs passed. This is a targeted sensitivity check with known faults, not an estimate of how many unknown defects the suite would catch.
+
+The candidate also passed 250 synthetic wiki refreshes checked against independent full rebuilds. Every seventh cycle starting with the first injected invalid UTF-8, checked for a failed refresh, restored the files and verified the committed results (36 failures intentionally triggered). A separate 102-cycle run varied UTF-8 padding, LF/CRLF, backtick and tilde fences, headings and source edits. Each cycle checked ten excerpts, their lines and top-three ranking. Seventeen stale-source attempts required rejection. These are local serial tests, without concurrent writers.

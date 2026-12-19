@@ -8,6 +8,34 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Keep source line numbers intact, including fence markers and their contents.
+pub fn markdown_lines(text: &str) -> impl Iterator<Item = (&str, bool)> + Clone {
+    let mut fence: Option<&str> = None;
+    text.lines().map(move |line| {
+        let trimmed = line.trim_start();
+        if let Some(marker) = fence {
+            if trimmed.starts_with(marker)
+                && trimmed
+                    .trim_end()
+                    .bytes()
+                    .all(|b| b == marker.as_bytes()[0])
+            {
+                fence = None;
+            }
+            return (line, true);
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let len = trimmed
+                .bytes()
+                .take_while(|&b| b == trimmed.as_bytes()[0])
+                .count();
+            fence = Some(&trimmed[..len]);
+            return (line, true);
+        }
+        (line, false)
+    })
+}
+
 pub struct Links {
     names: HashMap<PathBuf, Option<PathBuf>>,
 }
@@ -43,18 +71,20 @@ fn reference(text: &str) -> Option<(&str, &str)> {
         return None;
     }
     let id = text
-        .split([' ', '.', ',', ';', ':', '`', ')', '\'', '’'])
+        .split([' ', '\t', '.', ',', ';', ':', '`', ')', '\'', '’'])
         .next()?;
     (adr(id) == Some(id)).then(|| (id, &text[id.len()..]))
 }
 
 // Keep the scope phrase in the citation. Only an explicit conjunction can add a target.
 fn conjunction(tail: &str) -> Option<&str> {
-    let rest = tail.trim_start_matches([',', ' ']).strip_prefix("and")?;
+    let rest = tail
+        .trim_start_matches([',', ' ', '\t'])
+        .strip_prefix("and")?;
     if rest.is_empty() {
         return Some("");
     }
-    let rest = rest.strip_prefix(' ')?;
+    let rest = rest.strip_prefix([' ', '\t'])?.trim_start();
     if let Some(scope) = rest.strip_prefix("the ") {
         let (words, target) = scope.split_once(" half of")?;
         if words.is_empty()
@@ -67,7 +97,7 @@ fn conjunction(tail: &str) -> Option<&str> {
         return if target.is_empty() {
             Some("")
         } else {
-            target.strip_prefix(' ')
+            target.strip_prefix([' ', '\t']).map(str::trim_start)
         };
     }
     Some(rest)
@@ -81,16 +111,22 @@ struct Declaration<'a> {
 
 fn declaration<'a>(line: &'a str, next: Option<&'a str>, header: bool) -> Option<Declaration<'a>> {
     let body = line.trim_start_matches([' ', '-', '*']);
-    let (relation, rest) = if let Some(rest) = body.strip_prefix("This supersedes ") {
+    let (relation, rest) = if let Some(rest) = body
+        .strip_prefix("This supersedes")
+        .and_then(|tail| tail.strip_prefix([' ', '\t']))
+    {
         ("supersedes", rest)
-    } else if let Some(rest) = body.strip_prefix("This amends ") {
+    } else if let Some(rest) = body
+        .strip_prefix("This amends")
+        .and_then(|tail| tail.strip_prefix([' ', '\t']))
+    {
         ("amends", rest)
     } else if header {
         let body = body.strip_prefix("Status:").map_or(body, |status| {
             let status = status.trim_start_matches([' ', '*']);
             status.split_once(". ").map_or(status, |(_, rest)| rest)
         });
-        let (verb, rest) = body.split_once([':', ' '])?;
+        let (verb, rest) = body.split_once([':', ' ', '\t'])?;
         match verb {
             "Supersedes" => ("supersedes", rest),
             "Amends" => ("amends", rest),
@@ -99,7 +135,7 @@ fn declaration<'a>(line: &'a str, next: Option<&'a str>, header: bool) -> Option
     } else {
         return None;
     };
-    let (first, tail) = reference(rest.trim_start_matches([':', ' ', '*', '`']))?;
+    let (first, tail) = reference(rest.trim_start_matches([':', ' ', '\t', '*', '`']))?;
     let continuation = conjunction(tail.trim_end());
     let wrapped = continuation == Some("");
     let second = if wrapped {
@@ -144,36 +180,18 @@ impl Links {
 
     pub fn record(&self, db: &Connection, file: &Path, text: &str, digest: &[u8]) -> Result<()> {
         let mut decision = None;
-        let mut fence: Option<&str> = None;
         let mut insert = db.prepare_cached("INSERT OR IGNORE INTO links VALUES(?,?,?)")?;
         let mut insert_notice =
             db.prepare_cached("INSERT OR IGNORE INTO notices VALUES(?,?,?,?)")?;
-        let mut lines = text.lines().enumerate().peekable();
+        let mut lines = markdown_lines(text).enumerate().peekable();
         let decision_file = is_decision(file);
-        while let Some((i, line)) = lines.next() {
-            let trimmed = line.trim_start();
-            if let Some(marker) = fence {
-                if trimmed.starts_with(marker)
-                    && trimmed
-                        .trim_end()
-                        .bytes()
-                        .all(|b| b == marker.as_bytes()[0])
-                {
-                    fence = None;
-                }
-                continue;
-            }
-            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-                let len = trimmed
-                    .bytes()
-                    .take_while(|&b| b == trimmed.as_bytes()[0])
-                    .count();
-                fence = Some(&trimmed[..len]);
+        while let Some((i, (line, fenced))) = lines.next() {
+            if fenced {
                 continue;
             }
             let header = i < 20 && decision_file;
             let notice = decision_file
-                .then(|| declaration(line, lines.peek().map(|(_, s)| *s), header))
+                .then(|| declaration(line, lines.peek().map(|(_, (s, _))| *s), header))
                 .flatten();
             if header && decision.is_none() {
                 decision = line
