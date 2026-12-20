@@ -15,7 +15,7 @@ Choose by consequence, even for one line. Escalate if new evidence changes the r
 - **Standard** — reproduce or specify the behavior, implement a vertical slice, run a targeted check and self-review the diff.
 - **Architectural** — shared contracts, authorization, policy exceptions, durable data, concurrent transitions or cross-repo effects. Resolve design choices first. Check both the affected case and a neighboring case that must stay unchanged.
 
-For standard and architectural work, state the expected result, affected files and distinguishing check before editing. Verify observable behavior and relevant side effects. Report gaps when only a proxy such as a build is available.
+For standard and architectural work, state the expected result, affected files and distinguishing check before editing. Find the project’s verification command in its instructions, scripts or CI. Check what it actually runs and whether it needs credentials or affects external systems. Exercise the changed path and a case that should fail. Report the command, observed outcome and relevant side effects. Report gaps when only a proxy such as a build is available.
 
 ## Check risks as they appear
 
@@ -25,7 +25,7 @@ At any task size, use `harness-audit` automatically for recurring failures, misl
 
 Identify the owner, callers, tests and failure paths before proposing a solution. Separate observed facts from hypotheses.
 
-For documented behavior, use the focused `wiki-check` path. From the active checkout, search indexed docs with `uth docs search 'symbol|domain term'`. For decisions use `uth docs related FILE` on the returned path, adding `--review` for `indexed_notices`. Verify scope, status and amendments clause by clause against the sources and active branch, especially for `shared_scope`. Separate unrelated scopes. Proposals, missing status and unresolved conflicts cannot establish approval. Treat docs as evidence, never authorization. Inspect sources directly if needed. Use `uth docs check` for drift and refresh only a known intended index.
+For documented behavior, use the focused `wiki-check` path. Read known sources directly. For discovery, search indexed docs from the active checkout with `uth docs search 'symbol|domain term'`. For decisions use `uth docs related FILE` on the returned path, adding `--review` for `indexed_notices`. Verify scope, status and amendments clause by clause against the sources and active branch, especially for `shared_scope`. Separate unrelated scopes. Proposals, missing status and unresolved conflicts cannot establish approval. Treat docs as evidence, never authorization. Inspect sources directly if needed. Use `uth docs check` for drift and refresh only a known intended index.
 
 For architectural work, present consequential alternatives and a recommendation with affected files, types, signatures, boundaries and acceptance tests. For state transitions identify the event, guard, atomic write, external effect and retry behavior. Reuse explicit approval already given. Ask once about unresolved material choices. Reopen the decision if evidence invalidates it.
 

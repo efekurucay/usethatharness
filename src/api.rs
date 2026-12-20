@@ -1,4 +1,5 @@
-use crate::{catalog, mcp};
+mod mcp;
+use crate::catalog;
 use anyhow::{Context, Result, ensure};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
@@ -20,7 +21,13 @@ pub struct Args {
     /// IPv4 loopback only. Port zero selects an available port.
     #[arg(long, default_value_t = 8765)]
     port: u16,
-    /// Permit a specific registered MCP tool on POST /v1/actions/run. Repeat as needed.
+    /// Serve only Streamable HTTP MCP at /mcp instead of REST.
+    #[arg(long)]
+    mcp: bool,
+    /// Share every registered MCP tool, including future registrations.
+    #[arg(long, requires = "mcp", conflicts_with = "allowed")]
+    all_mcp: bool,
+    /// Permit one registered MCP tool. Repeat as needed.
     #[arg(long = "allow")]
     allowed: Vec<String>,
 }
@@ -29,15 +36,16 @@ struct Api {
     host: String,
     bearer: String,
     allowed: Vec<String>,
+    gateway: Option<mcp::Gateway>,
 }
 
-type Reply = Response<Full<Bytes>>;
+type Reply = Response<http_body_util::combinators::BoxBody<Bytes, Infallible>>;
 fn reply(status: u16, value: Value) -> Reply {
     Response::builder()
         .status(status)
         .header("content-type", "application/json")
         .header("cache-control", "no-store")
-        .body(Full::new(Bytes::from(value.to_string())))
+        .body(Full::new(Bytes::from(value.to_string())).boxed())
         .unwrap()
 }
 fn error(status: u16, message: &str) -> Reply {
@@ -55,7 +63,13 @@ impl Api {
         if headers.get("authorization").and_then(|v| v.to_str().ok()) != Some(&self.bearer) {
             return Ok(error(401, "Bearer token required"));
         }
-        let db = catalog::open(&self.root)?;
+        if let Some(gateway) = &self.gateway {
+            if req.uri().path() != "/mcp" {
+                return Ok(error(404, "Unknown route"));
+            }
+            return Ok(gateway.handle(req).await);
+        }
+        let mut db = catalog::open(&self.root)?;
         let route = req.uri().path();
         let params: std::collections::HashMap<_, _> =
             form_urlencoded::parse(req.uri().query().unwrap_or("").as_bytes()).collect();
@@ -96,7 +110,7 @@ impl Api {
             }
             ("GET", _) => {
                 if let Some(id) = route.strip_prefix("/v1/capabilities/") {
-                    let Ok(mut item) = mcp::describe(&db, id) else {
+                    let Ok(mut item) = crate::mcp::describe(&db, id) else {
                         return Ok(error(404, "Unknown capability"));
                     };
                     item.as_object_mut().unwrap().remove("location");
@@ -147,7 +161,7 @@ impl Api {
                 if !input.is_object() {
                     return Ok(error(400, "input must be an object"));
                 }
-                match mcp::call(&self.root, &db, &id, input).await {
+                match crate::mcp::call(&self.root, &mut db, &id, input).await {
                     Ok(result) => Ok(reply(200, result)),
                     Err(_) => Ok(error(
                         502,
@@ -166,6 +180,10 @@ pub async fn serve(root: PathBuf, args: Args) -> Result<()> {
         token.len() >= 32 && token.bytes().all(|c| c.is_ascii_graphic()),
         "Use a random token of at least 32 printable characters"
     );
+    ensure!(
+        !args.mcp || args.all_mcp || !args.allowed.is_empty(),
+        "Specify --allow ID or --all-mcp"
+    );
     let db = catalog::open(&root)?;
     for id in &args.allowed {
         ensure!(
@@ -178,6 +196,9 @@ pub async fn serve(root: PathBuf, args: Args) -> Result<()> {
     let host = listener.local_addr()?.to_string();
     println!("http://{host}");
     let api = Rc::new(Api {
+        gateway: args
+            .mcp
+            .then(|| mcp::gateway(root.clone(), &args.allowed, args.all_mcp)),
         root,
         host,
         bearer: format!("Bearer {token}"),

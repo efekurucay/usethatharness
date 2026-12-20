@@ -100,6 +100,8 @@ fn discovers_skills_and_keeps_existing_ids_and_project_docs() {
 #[test]
 fn portable_skills_are_discoverable_from_a_clean_home() {
     let home = Home::new("portable");
+    home.skill(".agents/skills", "ui-prompt-vocabulary");
+    home.skill(".agents/skills", "code-prompt-vocabulary");
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("skills");
     home.run(&["setup", "--skills", root.to_str().unwrap()]);
     for (query, id) in [
@@ -110,6 +112,8 @@ fn portable_skills_are_discoverable_from_a_clean_home() {
         ("ADR review", "wiki-check"),
         ("documented behavior", "wiki-check"),
         ("harness audit", "harness-audit"),
+        ("prompt audit", "harness-audit"),
+        ("instruction audit", "harness-audit"),
         ("verification gaps", "harness-audit"),
         ("vertical slice", "development-workflow"),
         ("risk-based verification", "development-workflow"),

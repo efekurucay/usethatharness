@@ -50,7 +50,7 @@ enum Action {
     Output(output::Action),
     /// Index and search local project documentation.
     Docs(knowledge::Docs),
-    /// Serve the local REST API with UTH_API_TOKEN.
+    /// Serve local REST or Streamable HTTP MCP with UTH_API_TOKEN.
     Serve(api::Args),
     /// Manage local stdio MCP servers.
     #[command(subcommand)]
@@ -280,7 +280,7 @@ fn main() -> Result<()> {
             } else {
                 serde_json::from_str(&input)?
             };
-            let result = runtime()?.block_on(mcp::call(&root, &db, &id, args))?;
+            let result = runtime()?.block_on(mcp::call(&root, &mut db, &id, args))?;
             if a.full {
                 result
             } else {

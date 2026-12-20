@@ -4,7 +4,7 @@ on:
   push:
     tags: ['v*']
     branches: [main]
-    paths: ['src/**', 'tests/**', 'skills/**', 'scripts/weekly_review.py', 'scripts/install-weekly-review.sh', 'AGENT-INSTRUCTIONS.md', 'Cargo.*', '.github/workflows/release.yml']
+    paths: ['gateway/**', 'src/**', 'tests/**', 'skills/**', 'scripts/weekly_review.py', 'scripts/install-weekly-review.sh', 'AGENT-INSTRUCTIONS.md', 'Cargo.*', '.github/workflows/release.yml']
 
 permissions:
   contents: read
@@ -34,6 +34,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Verify MCP gateway
+        if: matrix.platform == 'linux-x64'
+        working-directory: gateway
+        run: |
+          npm ci
+          npm test
+          npm run build
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq

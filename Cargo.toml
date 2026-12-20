@@ -1,6 +1,6 @@
 [package]
 name = "usethatharness"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 publish = false
 
@@ -15,7 +15,7 @@ strsim = "0.11"
 sha2 = "0.10"
 getrandom = "0.4"
 
-rmcp = { version = "3.10", default-features = false, features = ["client","transport-async-rw","transport-streamable-http-client-reqwest","reqwest-native-tls"] }
+rmcp = { version = "3.10", default-features = false, features = ["client","server","transport-streamable-http-server","transport-async-rw","transport-streamable-http-client-reqwest","reqwest-native-tls"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
 tokio = { version = "1", features = ["rt", "time", "net", "process", "sync"] }
 hyper = { version = "1", features = ["http1", "server"] }

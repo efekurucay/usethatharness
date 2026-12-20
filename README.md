@@ -2,7 +2,7 @@
 
 [Website and interactive demo](https://efekurucay.com/usethatharness/) · [Quick start](#quick-start) · [MCP tools](#mcp-tools) · [Vault](#vault) · [Weekly review](#weekly-coding-review)
 
-A local discovery CLI for agents and a read-only terminal search playground. The CLI requires no account, background process or automatic memory. The optional REST service listens on loopback. Stateful stdio sessions use private Unix sockets or Windows named pipes on demand. The Rust binary embeds SQLite FTS5. Node is required only for the optional JavaScript execution and benchmark commands.
+A local discovery CLI for agents and a read-only terminal search playground. The CLI requires no account, background process or automatic memory. The optional REST and MCP server modes listen on loopback. Stateful stdio sessions use private Unix sockets or Windows named pipes on demand. The Rust binary embeds SQLite FTS5. Node is required only for the optional JavaScript execution and benchmark commands.
 
 ## Downloads
 
@@ -187,6 +187,32 @@ uth mcp refresh revenuecat
 
 The catalog stores the endpoint, key name and shared tool definitions. Each HTTPS initialization resolves the nearest matching vault name at call time. A missing local entry allows ancestor and global fallback. Authorization failure does not trigger a second credential attempt. Redirects are disabled. Verify the tool list and read permissions for each project. Refresh replaces the shared definitions, so endpoint-specific permission differences may affect discovery across folders. The REST service resolves from its launch directory, never a caller-supplied folder. Start separate services for separate project contexts.
 
+## Share a catalog over MCP
+
+Run one UTH process on the machine with the registered tools. Local agents can keep using the CLI with the same UTH home. Remote agents connect to the Streamable HTTP endpoint at `/mcp`. They share the service account, working directory, vault context and stateful sessions. The host must be awake. A Worker forwards requests and cannot run the host's stdio programs.
+
+Set `UTH_API_TOKEN` to a random secret of at least 32 printable characters in the service environment. Choose **one** visibility policy.
+
+```sh
+uth serve --mcp --allow local.echo --port 18765
+uth serve --mcp --all-mcp --port 18765
+```
+
+Repeat `--allow` for exact IDs. `--all-mcp` grants **all operations on every current and future MCP tool**, including writes, file access and command execution if a registered tool supports them. Use this only with trusted clients. Catalog changes are visible on the next request. Reusing an allowed ID grants access to the replacement tool. Removing the registration stops new calls. MCP mode disables the REST routes.
+
+- `uth_search` returns visible IDs and descriptions. Pass `query` for a case-insensitive substring match with up to 16 alternatives separated by `|`. Omit it to list all visible tools. Use `summary.total` and `summary.servers` for exact counts after permission and query filtering. Send `{"summaryOnly":true}` for counts without tool descriptions or IDs.
+- `uth_describe` takes an `id` and returns the registered tool definition including its input schema. Both discovery operations read the catalog without starting a tool.
+- `uth_call` takes an `id` and an `input` object. Inspect `isError` and external effects before retrying, including after the 75-second HTTP connection timeout.
+
+### Gemini and remote clients
+
+1. Forward only `/mcp` through a dedicated HTTPS tunnel to `http://127.0.0.1:18765`. Set the tunnel's HTTP Host Header to `127.0.0.1:18765`. Protect the origin bearer token like a credential for every enabled tool. It grants direct access independently of the public OAuth policy.
+2. Protect the Worker hostname with a [Cloudflare Access application with managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/). Allow only the intended identity. In the application’s managed OAuth settings, allow Gemini’s redirect URIs for dynamic client registration. For the six Google callbacks, add both `/r/*` and `/a/*` on each HTTPS host `oauth-redirect.googleusercontent.com`, `oauth-redirect-test.googleusercontent.com` and `oauth-redirect-sandbox.googleusercontent.com`. Prefer exact callback URLs when available. A registration endpoint alone does not imply that Google redirects are allowed. Set the Worker secrets `ACCESS_ISSUER` (HTTPS team URL without trailing slash), `ACCESS_AUD` (application audience), `UTH_ORIGIN` (HTTPS tunnel origin without a path or trailing slash) and `UTH_API_TOKEN` (matching the service). The Worker verifies the Access assertion and supplies the origin credential.
+3. In `gateway/` run `npm ci`, `npm test` and `npm run build`. Check the domain in `cloudflare.config.ts` before deploying with `npx cf deploy`. Verify an unauthenticated POST returns 401 with OAuth metadata.
+4. In [Gemini custom apps](https://support.google.com/gemini/answer/17209137) enter `https://uth.efekurucay.com/mcp` and complete the login. Leave client credentials blank for dynamic registration. Test with `uth_search` before granting any task that changes data.
+
+On a separate trusted machine, a bearer-only UTH client can register the HTTPS tunnel endpoint once with `uth mcp add-http hub https://origin.example.com/mcp --vault-key HUB_TOKEN` after setting the credential with `uth vault set HUB_TOKEN`. Local agents then share `hub.uth_search`, `hub.uth_describe` and `hub.uth_call`. Never register the hub in its own catalog.
+
 ## Optional REST service
 
 Start on demand in a trusted terminal. The token is local to this example. Use port 0 for an ephemeral port. The service prints its loopback URL at startup. Ctrl-C stops it.
@@ -307,6 +333,12 @@ uth memory --folder . forget tone
 ```
 
 The list shows only keys and scopes. Reads check the selected folder (by default the working directory), then its ancestors and finally global. Add and forget require an explicit scope. Add refuses to overwrite an existing key. Forget affects only the exact scope. There is no automatic injection, transcript collection, background extraction, or integration with an agent's own memory store.
+
+## Verify a change
+
+Run `sh scripts/check.sh` with stable Rust, Node.js 22 and Python 3.9+ available. On Ubuntu install `libdbus-1-dev` and `libssl-dev`. The [PR workflow](.github/workflows/check.yml) runs the same installer syntax check, weekly review fixtures and Rust tests in the read-only **Verify UTH** job. Both PR and release checks also run `npm ci`, `npm test` and `npm run build` in `gateway/` without deploying. The [release workflow](.github/workflows/release.yml) also exercises the system credential store and platform packaging. Requiring a successful PR check for merge is a separate repository setting.
+
+Use `uth search 'prompt audit'` to find the read-only instruction review in `harness-audit`. It checks scope and evidence before recommending removal. Weekly aggregates can suggest what to investigate but cannot establish that an instruction caused a failure.
 
 ## Reproduce the evaluation
 

@@ -434,7 +434,7 @@ impl Server {
         let method = if body.is_empty() { "GET" } else { "POST" };
         // A read-only endpoint may reply as soon as it receives the headers.
         let request = format!(
-            "{method} {route} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {headers}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "{method} {route} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {headers}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             self.1,
             body.len()
         );
@@ -445,6 +445,152 @@ impl Server {
         serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap()
     }
 }
+#[test]
+fn mcp_gateway() {
+    use serde_json::json;
+    let c = Case::new("gateway");
+    c.skill("skills", "private");
+    c.call(&["index", "skills"]);
+    c.register();
+    let s = Server::start(&c, &["--mcp", "--allow", "demo.echo"]);
+    s.request("/v1/capabilities", TOKEN, "", 404);
+    s.request("/mcp", "incorrect", "{}", 401);
+    let rpc = |server: &Server, method: &str, params: Value| {
+        server.request(
+            "/mcp",
+            TOKEN,
+            &json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string(),
+            200,
+        )
+    };
+    let init = rpc(
+        &s,
+        "initialize",
+        json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}),
+    );
+    assert_eq!(init["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(
+        rpc(&s, "tools/list", json!({}))["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    let call = |server: &Server, name: &str, args: Value| {
+        rpc(server, "tools/call", json!({"name":name,"arguments":args}))
+    };
+    let summary = |server: &Server| {
+        let response = call(server, "uth_search", json!({"summaryOnly":true}));
+        let data = &response["result"]["structuredContent"];
+        assert!(data.get("tools").is_none());
+        assert_eq!(
+            serde_json::from_str::<Value>(
+                response["result"]["content"][0]["text"].as_str().unwrap()
+            )
+            .unwrap(),
+            *data
+        );
+        data["summary"].clone()
+    };
+    assert_eq!(summary(&s), json!({"total":1,"servers":{"demo":1}}));
+    let found = call(&s, "uth_search", json!({"query":"missing|repeat"}));
+    assert_eq!(
+        found["result"]["structuredContent"]["tools"],
+        json!([{"id":"demo.echo","description":"Repeat a phrase"}])
+    );
+    for id in ["web-perf", "demo.other"] {
+        for name in ["uth_call", "uth_describe"] {
+            let response = call(&s, name, json!({"id":id,"input":{}}));
+            assert!(response.get("error").is_some(), "{response}");
+        }
+    }
+    let schema = call(&s, "uth_describe", json!({"id":"demo.echo"}));
+    assert_eq!(
+        schema["result"]["structuredContent"]["inputSchema"]["properties"]["text"]["type"],
+        "string"
+    );
+    for text in ["merhaba", "fixture-error"] {
+        let response = call(
+            &s,
+            "uth_call",
+            json!({"id":"demo.echo","input":{"text":text}}),
+        );
+        if text == "fixture-error" {
+            assert_eq!(response["result"]["isError"], true);
+        } else {
+            assert_eq!(response["result"]["content"][0]["text"], text);
+        }
+    }
+    let all = Server::start(&c, &["--mcp", "--all-mcp"]);
+    let count = || {
+        call(&all, "uth_search", json!({}))["result"]["structuredContent"]["tools"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(count(), 2);
+    c.register_as("extra");
+    assert_eq!(count(), 4);
+    assert_eq!(
+        summary(&all),
+        json!({"total":4,"servers":{"demo":2,"extra":2}})
+    );
+    let filtered = call(&all, "uth_search", json!({"query":"extra.echo"}));
+    assert_eq!(
+        filtered["result"]["structuredContent"]["summary"],
+        json!({"total":1,"servers":{"extra":1}})
+    );
+    c.call(&["mcp", "remove", "demo"]);
+    assert_eq!(summary(&s), json!({"total":0,"servers":{}}));
+    assert_eq!(count(), 2);
+    assert_eq!(
+        call(&s, "uth_search", json!({}))["result"]["structuredContent"]["tools"],
+        json!([])
+    );
+}
+
+#[test]
+fn mcp_client_round_trip() {
+    use rmcp::{
+        ServiceExt,
+        model::CallToolRequestParams,
+        transport::{
+            StreamableHttpClientTransport,
+            streamable_http_client::StreamableHttpClientTransportConfig,
+        },
+    };
+    let c = Case::new("mcp-client");
+    c.register();
+    let s = Server::start(&c, &["--mcp", "--all-mcp"]);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let config =
+                StreamableHttpClientTransportConfig::with_uri(format!("http://{}/mcp", s.1))
+                    .auth_header(TOKEN);
+            let transport =
+                StreamableHttpClientTransport::with_client(reqwest::Client::new(), config);
+            let client = ().serve(transport).await.unwrap();
+            let tools = client.list_all_tools().await.unwrap();
+            assert_eq!(tools.len(), 3);
+            let args = serde_json::from_value(
+                serde_json::json!({"id":"demo.echo","input":{"text":"remote"}}),
+            )
+            .unwrap();
+            let result = client
+                .call_tool(CallToolRequestParams::new("uth_call").with_arguments(args))
+                .await
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(result).unwrap()["content"][0]["text"],
+                "remote"
+            );
+            client.cancel().await.unwrap();
+        });
+}
+
 #[test]
 fn rest_loopback() {
     let c = Case::new("rest");

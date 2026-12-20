@@ -263,7 +263,7 @@ fn has_session(db: &Connection, name: &str) -> Result<bool> {
     )?)
 }
 
-pub async fn call(root: &Path, db: &Connection, id: &str, input: Value) -> Result<Value> {
+pub async fn call(root: &Path, db: &mut Connection, id: &str, input: Value) -> Result<Value> {
     let entry = describe(db, id)?;
     let name = entry["tool"]["name"]
         .as_str()
@@ -274,7 +274,8 @@ pub async fn call(root: &Path, db: &Connection, id: &str, input: Value) -> Resul
         anyhow::bail!("Tool arguments must be a JSON object")
     };
     let req = CallToolRequestParams::new(name.to_string()).with_arguments(args);
-    let result = if has_session(db, server)? {
+    let shared = has_session(db, server)?;
+    let result = if shared {
         crate::session::call(root, server, &argv, req).await
     } else {
         exchange(root, &argv, Some(req)).await

@@ -11,4 +11,6 @@ First follow up on the last decisions. For an applied change, compare the baseli
 
 Use the aggregate counts to prioritize at most three questions. Failed tools include expected nonzero exits. Empty searches can be correct. Skill reads cannot prove compliance. Include denominators and missing measurements. For each justified proposal give the signal, a plausible alternative explanation, the smallest experiment, a success criterion and what would justify reverting it. Prefer synthetic reproductions. Do not prescribe a new rule from one noisy sample.
 
+Repeated failures across comparable weeks can motivate a focused harness audit. Identify a reproducible task before attributing a failure to an instruction or missing check. If the aggregates cannot identify the task, say what evidence is missing. Keep any project investigation separate and authorized.
+
 Ask which suggestions to try. Only record explicit decisions via `uth review decide --end YYYY-MM-DD METRIC STATE`. Use the report's metric key and one of `watch`, `dismissed`, `accepted` or `applied`. Mark applied only after a verified change. Do not edit a project, alter global rules or publish on the authority of a report. Follow the authorized scope and project instructions for implementation. Keep the review outside project docs and memory.
