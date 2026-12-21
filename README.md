@@ -1,6 +1,6 @@
 # Use That Harness · uth
 
-[Website and interactive demo](https://efekurucay.com/usethatharness/) · [Quick start](#quick-start) · [MCP tools](#mcp-tools) · [Vault](#vault) · [Weekly review](#weekly-coding-review)
+[Website and interactive demo](https://efekurucay.com/usethatharness/) · [Quick start](#quick-start) · [Product direction](wiki/README.md) · [MCP tools](#mcp-tools) · [Vault](#vault) · [Weekly review](#weekly-coding-review)
 
 A local discovery CLI for agents and a read-only terminal search playground. The CLI requires no account, background process or automatic memory. The optional REST and MCP server modes listen on loopback. Stateful stdio sessions use private Unix sockets or Windows named pipes on demand. The Rust binary embeds SQLite FTS5. Node is required only for the optional JavaScript execution and benchmark commands.
 
@@ -261,7 +261,7 @@ For ADRs, put explicit `Supersedes: ADR-012` or `Amends: ADR-012 item 2` declara
 
 Search flags affected ADRs with `indexed_notices`, the number of indexed documents declaring a direct change. Run `uth docs related FILE --review` with the exact `file` path from the search hit to see those incoming declarations first, with relation, recorded status, source line and up to 240 characters of text. Each citing document occupies one result. When it declares several changes to the same ADR, the excerpt shows the first declaration. `additional_declarations` counts the rest and `next_source_line` points to the second. Read the remaining clauses in the source. Increase the result limit when needed. If the count exceeds the maximum of 20, inspect the source directory for remaining changes. Refresh once if search returns a `decision_review` indexing hint. Inspect the cited text and competing amendments before acting. Notices describe claims, including proposals. They cannot establish approval, choose a winner or infer changes from arbitrary prose. Check for new files with `docs check` and verify the active checkout.
 
-`docs check` compares paths and hashes across the resolved roots. Inspect the JSON `clean` flag. A successful scan can report drift. Refresh to incorporate new links or enable these commands on an index without link data. These checks measure document changes only.
+`docs check` compares paths and hashes across the resolved roots. Inspect the JSON `clean` flag. A successful scan can report drift. Refresh to incorporate new links or enable these commands on an index without link data. For changed or missing documents, `review_candidates` lists up to 20 direct links to inspect, with an `omitted_candidates` count. For `cites`, the unchanged `review` page points to the changed `drift` page. For `amends` or `supersedes`, the changed page declared a change to the unchanged decision. These notices come first. `indexed_line` is the source line in the last index. Verify against current sources before drawing conclusions. Added links require refresh. No transitive impact, approval, code drift or semantic conflict is inferred.
 
 ### Optional development skills
 
@@ -289,11 +289,25 @@ uth review latest
 ```
 
 - `run --end YYYY-MM-DD` refreshes one seven-day snapshot, excluding the end date. Future UTC end dates are rejected. It reads structured events locally from `$CODEX_HOME/sessions/YYYY/MM/DD/*.jsonl` and `$CLAUDE_CONFIG_DIR/projects/*/*.jsonl`, defaulting to `~/.codex` and `~/.claude`. Archived or nested subagent logs are outside these patterns. Missing sources, malformed lines and sample counts are reported. Files last modified before the window are skipped. Keep the same source roots across comparisons.
-- `enable` opts into best-effort daily counts of CLI searches, empty results and successful skill reads. It also counts dispatched MCP calls and errors by registered server alias. Transport failures and tool results with `isError: true` count as errors. Weekly totals cover observed calls through UTH only. Tool names and payloads are excluded. Only audit, performance and workflow reads have separate counters. Other skill names, queries, raw messages, paths, arguments and outputs are not copied to the review store. Native reads outside UTH are invisible. A busy database may drop increments. Incomplete weeks are excluded from discovery comparisons. `uth review disable` stops these counters only.
+- `enable` opts into best-effort daily counts of CLI searches, empty results and successful skill reads. It also counts dispatched MCP calls and errors by registered server alias. Transport failures and tool results with `isError: true` count as errors. Weekly totals cover observed calls through UTH only. Tool names and payloads are excluded. Only audit, performance and workflow reads have separate counters. Other skill names, queries, raw messages, paths, arguments and outputs are not copied to the review store. Native reads outside UTH are invisible. A busy database may drop increments. Incomplete weeks are excluded from discovery comparisons. `uth review disable` also turns off skill feedback and clears outstanding tickets.
 - Token totals include reported cache reads and writes. Input minus cache reads per usage record is a diagnostic proxy. Providers and workloads differ. User turns are structured message events, not counts of corrections. Tool errors include explicit failures and recognized nonzero exits. Consecutive failures of the same tool need not be retries. Neither costs nor task success can be inferred from these figures.
 - The digest compares adjacent weeks, excludes missing or malformed sources and requires at least 20 samples per side before suggesting an experiment for a rising rate. This is a noise guard, not a significance test. When multiple candidates qualify, optional `--ollama /absolute/path/to/ollama` starts a temporary loopback-only Ollama process with cloud disabled. The installed `qwen3:4b-instruct-2507-q4_K_M` ranks aggregate pairs only. No model download, remote agent call, generated shell command or automatic edit. Without the model, local rankings still work.
 - After a human decision, use `uth review decide --end YYYY-MM-DD METRIC STATE` with the report's exclusive end and printed key. States are `watch`, `dismissed`, `accepted` and `applied`. This records a decision only. Record application after verification. The next eligible full week is compared with the baseline. Change the decision to resume a dismissed experiment. Refresh the digest for updated decisions.
 - SQLite snapshots, counters, decisions and Turkish Markdown reports are under `$UTH_HOME/reviews` (default `~/.local/share/usethatharness/reviews`). They remain local until removed. Keep them out of repositories. Access through a cloud agent can share aggregates with that provider.
+
+### Optional local skill feedback
+
+After `uth review enable`, opt in with `uth review feedback on`. Plain `uth show` for `wiki-check`, `development-workflow`, `performance-engineering` and `harness-audit` prints a single-use ticket to stderr. Standard output and JSON stay unchanged. Only report a skill you used, once per task. Example with the printed ticket:
+
+```sh
+uth review outcome TICKET helpful test
+```
+
+Choose `helpful`, `unhelpful` or `unknown` and a basis of `test` (a distinguishing check informed the judgment) or `judgment`. Both are self-reports. No test command runs. Missing feedback supplies no vote. No automatic edits or ranking changes occur.
+
+The review database holds a random ticket, UTC date, skill ID and SHA-256 of the exact skill text. A ticket expires at the start of the seventh UTC day after issue. Expired tickets are pruned on the next eligible read. Submission consumes the ticket and increments a daily aggregate by submission date, skill, revision, result and basis. No project, task text, path or test output is collected for feedback. All projects using the same UTH home contribute to the same totals.
+
+Two distinct days of negative reports in the last 14 UTC days including today prompt a scope check on the next read of that revision. The weekly digest flags negative reports on an identical revision across adjacent weeks. These are investigation prompts, not proof of a bad skill. Check project rules and source evidence. `uth review feedback off` discards open tickets and retains totals. Feedback is local to CLI reads and is unavailable over MCP.
 
 ### Optional macOS schedule
 

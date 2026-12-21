@@ -93,6 +93,33 @@ def rank(candidates, ollama):
             server.wait()
 
 
+def feedback_lines(current, previous):
+    rows = current.get("outcomes", [])
+    if not rows:
+        return []
+    lines = ["", "## Beceri geri bildirimleri", "",
+             "| Beceri · içerik | Dayanak | Faydalı | Faydasız | Belirsiz |",
+             "|---|---|---:|---:|---:|"]
+    groups = {}
+    for row in rows:
+        key = row["skill"], row["revision"], row["basis"]
+        groups.setdefault(key, {})[row["result"]] = row["count"]
+    prior = {(r["skill"], r["revision"]) for r in previous.get("outcomes", [])
+             if r["result"] == "unhelpful"}
+    repeated = set()
+    for (skill, revision, basis), counts in sorted(groups.items()):
+        label = "Test beyanı" if basis == "test" else "Değerlendirme"
+        values = " | ".join(str(counts.get(k, 0)) for k in ("helpful", "unhelpful", "unknown"))
+        lines.append(f"| `{skill}` · `{revision[:12]}` | {label} | {values} |")
+        if counts.get("unhelpful") and (skill, revision) in prior:
+            repeated.add((skill, revision))
+    lines += ["", "Yalnızca bildirilen sonuçlar. Test beyanları bağımsız olarak doğrulanmadı."]
+    for skill, revision in sorted(repeated)[:3]:
+        lines.append(f"- `{skill}` · `{revision[:12]}` iki hafta üst üste faydasız bildirildi. "
+                     "Kuralı değiştirmeden önce aynı sorunu küçük bir örnekte yeniden üret.")
+    return lines
+
+
 def report(history, end, ollama=None):
     weeks = {r["end"]: r for r in history if r["end"] <= end}
     row = weeks[end]
@@ -116,6 +143,7 @@ def report(history, end, ollama=None):
                      f"development-workflow {u['workflow']}).")
     else:
         lines.append("- UTH · Tam haftalık sayaç verisi yok.")
+    lines += feedback_lines(u, weeks.get(row["start"], {}).get("uth", {}))
     servers = u.get("mcp_servers", {})
     if servers:
         lines += ["", "## UTH üzerinden gözlenen MCP çağrıları",

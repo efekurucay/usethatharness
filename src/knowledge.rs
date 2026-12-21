@@ -266,7 +266,7 @@ pub fn handle(base: &Path, args: Docs) -> Result<Value> {
     let mut result = match args.action {
         Action::Check => {
             ensure!(graph, "Run uth docs refresh to index document links");
-            crate::relations::check(&db, inventory(&roots, scope)?)
+            crate::relations::check(&db, inventory(&roots, scope)?, notices)
         }
         Action::Related {
             file,

@@ -192,3 +192,109 @@ fn review_rejects_incomplete_utc_weeks_without_recording_them() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("today in UTC"));
     assert_eq!(home.call(&["review", "history"]), json!([report]));
 }
+
+#[test]
+fn feedback_is_optional_single_use_and_bound_to_the_read_revision() {
+    let home = Home::new();
+    let skill = home.0.join("skills/wiki-check");
+    fs::create_dir_all(&skill).unwrap();
+    let file = skill.join("SKILL.md");
+    let body = "---\nname: wiki-check\ndescription: check docs\n---\nfirst";
+    fs::write(&file, body).unwrap();
+    home.call(&["index", "skills"]);
+    let show = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_uth"))
+            .env("UTH_HOME", home.0.join(".uth"))
+            .args(["show", "wiki-check"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, fs::read(&file).unwrap());
+        String::from_utf8(out.stderr).unwrap()
+    };
+    assert!(show().is_empty());
+    home.call(&["review", "enable"]);
+    assert!(show().is_empty());
+    home.call(&["review", "feedback", "on"]);
+    assert!(home.run(&["show", "wiki-check"]).stderr.is_empty());
+    let ticket = || {
+        show()
+            .split("uth review outcome ")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let expired = ticket();
+    let db = rusqlite::Connection::open(home.0.join(".uth/reviews/weekly.db")).unwrap();
+    db.execute("UPDATE pending_feedback SET day=date('now','-7 days')", [])
+        .unwrap();
+    assert!(
+        !home
+            .run(&["review", "outcome", &expired, "helpful", "test"])
+            .status
+            .success()
+    );
+    let a = ticket();
+    let b = ticket();
+    assert_ne!(a, b);
+    fs::write(&file, body.replace("first", "PRIVATE")).unwrap();
+    let c = ticket();
+    let args = ["review", "outcome", &a, "helpful", "test"];
+    home.call(&args);
+    assert!(!home.run(&args).status.success());
+    assert!(
+        !home
+            .run(&["review", "outcome", &b, "invalid", "test"])
+            .status
+            .success()
+    );
+    home.call(&["review", "outcome", &b, "unknown", "judgment"]);
+    home.call(&["review", "outcome", &c, "unhelpful", "test"]);
+    let pending = ticket();
+    home.call(&["review", "disable"]);
+    assert!(show().is_empty());
+    home.call(&["review", "enable"]);
+    assert!(show().is_empty());
+    home.call(&["review", "feedback", "on"]);
+    assert!(
+        !home
+            .run(&["review", "outcome", &pending, "helpful", "test"])
+            .status
+            .success()
+    );
+    assert_eq!(home.call(&["review", "run"])["uth"]["outcomes"], json!([]));
+    db.execute("UPDATE outcomes SET day=date('now','-1 day')", [])
+        .unwrap();
+    let report = home.call(&["review", "run"]);
+    let rows = report["uth"]["outcomes"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    let find = |name| {
+        rows.iter()
+            .find(|r| r["result"].as_str() == Some(name))
+            .unwrap()
+    };
+    assert_eq!(find("helpful")["revision"], find("unknown")["revision"]);
+    assert_ne!(find("helpful")["revision"], find("unhelpful")["revision"]);
+    assert_eq!(find("helpful")["count"], 1);
+    assert_eq!(find("unknown")["basis"], "judgment");
+    assert!(!report.to_string().contains(&a));
+    assert!(!report.to_string().contains("SKILL.md"));
+    assert!(!show().contains("Recheck applicability"));
+    home.call(&["review", "outcome", &ticket(), "unhelpful", "judgment"]);
+    assert!(show().contains("Recheck applicability"));
+    fs::write(&file, body).unwrap();
+    assert!(!show().contains("Recheck applicability"));
+    fs::write(&file, body.replace("first", "PRIVATE")).unwrap();
+    db.execute(
+        "UPDATE outcomes SET day=date('now','-14 days') WHERE basis='test'",
+        [],
+    )
+    .unwrap();
+    assert!(!show().contains("Recheck applicability"));
+    home.call(&["review", "feedback", "off"]);
+    assert!(show().is_empty());
+    check_privacy(&home.0.join(".uth/reviews"));
+}

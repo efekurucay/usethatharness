@@ -343,7 +343,10 @@ fn main() -> Result<()> {
             let e = catalog::get(&db, &id)?;
             ensure!(e["kind"] == "skill", "Use describe for commands");
             let s = fs::read_to_string(e["location"].as_str().unwrap())?;
-            review::record(&root, review::Event::Read(&id));
+            review::record(
+                &root,
+                review::Event::Read(&id, (!a.json).then_some(s.as_str())),
+            );
             if !a.json {
                 print!("{s}");
                 return Ok(());

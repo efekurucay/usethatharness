@@ -162,3 +162,34 @@ fn refuses_to_append_to_linked_agent_files() {
     assert!(!output.status.success());
     assert_eq!(fs::read_to_string(target).unwrap(), "Untouched");
 }
+
+#[test]
+fn project_instructions_lead_to_searchable_decisions_in_a_fresh_home() {
+    let home = Home::new("dogfood");
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let wiki = "wiki/README.md";
+    let evidence = "experiments/stabilization.md";
+    let instructions = fs::read_to_string(repo.join("AGENTS.md")).unwrap();
+    assert!(instructions.contains(&format!("]({wiki})")));
+    assert!(
+        fs::read_to_string(repo.join("CLAUDE.md"))
+            .unwrap()
+            .lines()
+            .any(|line| line.trim() == "@AGENTS.md")
+    );
+    for file in ["AGENTS.md", "README.md", wiki, evidence] {
+        let copy = home.0.join(file);
+        fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        fs::copy(repo.join(file), copy).unwrap();
+    }
+    home.run(&["docs", "index", "."]);
+    let hits = home.run(&["docs", "search", "product vision"]);
+    assert!(PathBuf::from(hits[0]["file"].as_str().unwrap()).ends_with(wiki));
+    let links = home.run(&["docs", "related", wiki]);
+    for (direction, file) in [("in", "AGENTS.md"), ("out", evidence)] {
+        assert!(links.as_array().unwrap().iter().any(|link| {
+            link["direction"] == direction
+                && PathBuf::from(link["file"].as_str().unwrap()).ends_with(file)
+        }));
+    }
+}

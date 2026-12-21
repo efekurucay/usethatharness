@@ -1772,3 +1772,53 @@ fn decision_notices_do_not_guess_ambiguous_ids_or_hide_overflow() {
     let other = c.call(&["docs", "search", "elsewhereprobe"]);
     assert!(other[0].get("indexed_notices").is_none());
 }
+
+#[test]
+fn drift_identifies_only_direct_unchanged_dependents_and_amendment_targets() {
+    let c = Case::new("impact");
+    let wiki = c.0.join("wiki");
+    fs::create_dir(&wiki).unwrap();
+    for (name, content) in [
+        ("ADR-001.md", "Status: Accepted"),
+        ("ADR-002.md", "Status: Proposed\nAmends: ADR-001"),
+        ("guide.md", "[exception](ADR-002.md)"),
+        ("other.md", "[guide](guide.md)"),
+        ("gone.md", "[old](ADR-002.md)"),
+    ] {
+        fs::write(wiki.join(name), content).unwrap();
+    }
+    c.call(&["docs", "index", "wiki"]);
+    fs::write(wiki.join("ADR-002.md"), "Status: Rejected").unwrap();
+    fs::remove_file(wiki.join("gone.md")).unwrap();
+    let check = || c.call(&["docs", "check"]);
+    let drift = check();
+    let edges = drift["review_candidates"].as_array().unwrap();
+    assert_eq!(edges.len(), 2);
+    assert!(
+        edges
+            .iter()
+            .any(|e| e["review"].as_str().unwrap().ends_with("guide.md")
+                && e["relation"] == "cites"
+                && e["indexed_line"] == 1)
+    );
+    assert!(
+        edges
+            .iter()
+            .any(|e| e["review"].as_str().unwrap().ends_with("ADR-001.md")
+                && e["relation"] == "amends"
+                && e["indexed_line"] == 2)
+    );
+    for edge in edges {
+        assert!(edge["drift"].as_str().unwrap().ends_with("ADR-002.md"));
+    }
+    c.call(&["docs", "refresh"]);
+    assert!(check().get("review_candidates").is_none());
+    for i in 0..22 {
+        fs::write(wiki.join(format!("ref{i}.md")), "[policy](ADR-002.md)").unwrap();
+    }
+    c.call(&["docs", "refresh"]);
+    fs::remove_file(wiki.join("ADR-002.md")).unwrap();
+    let missing = check();
+    assert_eq!(missing["review_candidates"].as_array().unwrap().len(), 20);
+    assert_eq!(missing["omitted_candidates"], 3);
+}

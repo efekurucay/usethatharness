@@ -53,6 +53,20 @@ class Digest(unittest.TestCase):
         self.assertIn("demo__two", text)
         self.assertIn("%25.0", text)
 
+    def test_feedback_tracks_exact_revisions_and_adjacent_weeks(self):
+        a, b = week("2025-02-02"), week("2025-02-09")
+        self.assertNotIn("Beceri geri", review.report([a, b], b["end"]))
+        item = dict(skill="wiki-check", revision="a"*64, result="unhelpful", basis="test", count=2)
+        a["uth"]["outcomes"] = [item]
+        b["uth"]["outcomes"] = [dict(item, revision="b"*64), dict(item, basis="judgment", result="unknown")]
+        text = review.report([a, b], b["end"])
+        self.assertNotIn("üst üste", text)
+        self.assertIn("Test beyanı | 0 | 2 | 0", text)
+        self.assertIn("Değerlendirme | 0 | 0 | 2", text)
+        b["uth"]["outcomes"].append(item)
+        self.assertIn("üst üste", review.report([a, b], b["end"]))
+        self.assertNotIn("üst üste", review.report([b], b["end"]))
+
     def test_one_notification_per_week(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

@@ -1,4 +1,5 @@
 mod collector;
+mod feedback;
 
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Days, NaiveDate, Utc};
@@ -16,6 +17,19 @@ pub enum Action {
     Enable,
     /// Stop counting. Existing local data is retained.
     Disable,
+    /// Opt into or stop local feedback tickets on supported skill reads.
+    Feedback {
+        #[arg(value_parser=["on","off"])]
+        mode: String,
+    },
+    /// Report one skill outcome. The evidence basis is self-reported.
+    Outcome {
+        ticket: String,
+        #[arg(value_parser=["helpful","unhelpful","unknown"])]
+        result: String,
+        #[arg(value_parser=["test","judgment"])]
+        basis: String,
+    },
     /// Refresh seven UTC days ending before the given date (default today).
     Run {
         #[arg(long)]
@@ -47,7 +61,7 @@ fn today() -> NaiveDate {
 pub enum Event<'a> {
     Mcp { server: &'a str, failed: bool },
     Search(bool),
-    Read(&'a str),
+    Read(&'a str, Option<&'a str>),
 }
 
 // Optional counters must never block discovery on a busy or unavailable review store.
@@ -62,6 +76,9 @@ pub fn record(root: &Path, event: Event<'_>) {
     if db.busy_timeout(Duration::from_millis(10)).is_err() {
         return;
     }
+    if let Event::Read(skill, Some(body)) = event {
+        let _ = feedback::offer(&db, skill, body);
+    }
     let mcp_key;
     let key = match event {
         Event::Mcp { server, failed } => {
@@ -71,10 +88,10 @@ pub fn record(root: &Path, event: Event<'_>) {
         }
         Event::Search(true) => "empty",
         Event::Search(false) => "hit",
-        Event::Read("harness-audit") => "audit",
-        Event::Read("performance-engineering") => "performance",
-        Event::Read("development-workflow") => "workflow",
-        Event::Read(_) => "other",
+        Event::Read("harness-audit", _) => "audit",
+        Event::Read("performance-engineering", _) => "performance",
+        Event::Read("development-workflow", _) => "workflow",
+        Event::Read(_, _) => "other",
     };
     let _ = db.execute("INSERT INTO daily(day,kind,n) SELECT date('now'),?1,1 WHERE EXISTS(SELECT 1 FROM tracking WHERE enabled=1)
        ON CONFLICT(day,kind) DO UPDATE SET n=n+1",[key]);
@@ -98,6 +115,7 @@ fn open(root: &Path) -> Result<Connection> {
     CREATE TABLE IF NOT EXISTS daily(day TEXT,kind TEXT,n INTEGER,PRIMARY KEY(day,kind));
     CREATE TABLE IF NOT EXISTS snapshots(ending TEXT PRIMARY KEY,body TEXT);
     CREATE TABLE IF NOT EXISTS decisions(ending TEXT REFERENCES snapshots(ending),metric TEXT,decision TEXT,recorded TEXT,PRIMARY KEY(ending,metric));")?;
+    feedback::setup(&db)?;
     Ok(db)
 }
 
@@ -167,6 +185,7 @@ fn snapshot(db: &Connection, end: NaiveDate) -> Result<Value> {
     counters["mcp_servers"] = Value::Object(servers);
     counters["searches"] = json!(searches);
     counters["skill_reads"] = json!(reads);
+    counters["outcomes"] = json!(feedback::summary(db, &start, &end)?);
     data["uth"] = counters;
     data["start"] = json!(start);
     data["end"] = json!(end);
@@ -204,9 +223,25 @@ pub fn handle(root: &Path, action: Action, compact: bool) -> Result<()> {
     let data = match action {
         Action::Enable | Action::Disable => {
             let enabled = matches!(action, Action::Enable);
-            db.execute("INSERT INTO tracking VALUES(1,?1,date('now')) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,since=excluded.since WHERE enabled!=excluded.enabled",[enabled])?;
+            let tx = db.unchecked_transaction()?;
+            tx.execute("INSERT INTO tracking VALUES(1,?1,date('now')) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,since=excluded.since WHERE enabled!=excluded.enabled",[enabled])?;
+            if !enabled {
+                feedback::configure(&tx, false)?;
+            }
+            tx.commit()?;
             json!({"enabled":enabled})
         }
+        Action::Feedback { mode } => {
+            let tx = db.unchecked_transaction()?;
+            feedback::configure(&tx, mode == "on")?;
+            tx.commit()?;
+            json!({"feedback":mode})
+        }
+        Action::Outcome {
+            ticket,
+            result,
+            basis,
+        } => feedback::submit(&db, &ticket, &result, &basis)?,
         Action::Run { end } => snapshot(&db, end.unwrap_or_else(today))?,
         Action::History => history(&db)?,
         Action::Latest => {

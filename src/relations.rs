@@ -296,7 +296,7 @@ fn unchanged(file: &Path, digest: &[u8]) -> bool {
         && fs::read(file).is_ok_and(|s| Sha256::digest(s)[..] == *digest)
 }
 
-pub fn check(db: &Connection, files: Vec<PathBuf>) -> Result<Value> {
+pub fn check(db: &Connection, files: Vec<PathBuf>, notices: bool) -> Result<Value> {
     let mut current = files.into_iter().collect::<std::collections::BTreeSet<_>>();
     let mut changed = vec![];
     let mut missing = vec![];
@@ -310,9 +310,46 @@ pub fn check(db: &Connection, files: Vec<PathBuf>) -> Result<Value> {
             changed.push(file);
         }
     }
-    Ok(
-        json!({"clean":current.is_empty() && changed.is_empty() && missing.is_empty(),"added":current,"changed":changed,"missing":missing}),
-    )
+    let mut report = json!({"clean":current.is_empty() && changed.is_empty() && missing.is_empty(),"added":current,"changed":changed,"missing":missing});
+    if changed.is_empty() && missing.is_empty() {
+        return Ok(report);
+    }
+
+    // A changed amendment can affect its target even when the target has no backlink.
+    let drift = changed
+        .iter()
+        .chain(&missing)
+        .map(|p| p.as_path())
+        .collect::<std::collections::HashSet<_>>();
+    let mut candidates = vec![];
+    let mut omitted = 0;
+    let mut collect = |sql: &str| -> Result<()> {
+        let mut stmt = db.prepare(sql)?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let source: &str = row.get_ref(0)?.as_str()?;
+            let review: &str = row.get_ref(1)?.as_str()?;
+            if !drift.contains(Path::new(source)) || drift.contains(Path::new(review)) {
+                continue;
+            }
+            if candidates.len() == 20 {
+                omitted += 1;
+                continue;
+            }
+            candidates.push(json!({"drift":source,"review":review,
+                "indexed_line":row.get::<_,i64>(2)?, "relation":row.get::<_,String>(3)?}));
+        }
+        Ok(())
+    };
+    if notices {
+        collect("SELECT src,dst,line,relation FROM notices ORDER BY dst,src,line")?;
+    }
+    collect("SELECT dst,src,line,'cites' FROM links ORDER BY src,dst")?;
+    if !candidates.is_empty() {
+        report["review_candidates"] = json!(candidates);
+        report["omitted_candidates"] = json!(omitted);
+    }
+    Ok(report)
 }
 
 pub fn attach_decisions(db: &Connection, hits: &mut [Value], indexed: bool) -> Result<()> {
