@@ -4,7 +4,7 @@ on:
   push:
     tags: ['v*']
     branches: [main]
-    paths: ['gateway/**', 'src/**', 'tests/**', 'skills/**', 'scripts/weekly_review.py', 'scripts/install-weekly-review.sh', 'AGENT-INSTRUCTIONS.md', 'Cargo.*', '.github/workflows/release.yml']
+    paths: ['gateway/**', 'src/**', 'tests/**', 'skills/**', 'scripts/**', 'experiments/initiative_action.py', 'experiments/weekly_replay.py', '.codex/hooks.json', '.claude/settings.json', 'AGENT-INSTRUCTIONS.md', 'Cargo.*', '.github/workflows/release.yml']
 
 permissions:
   contents: read
@@ -45,11 +45,9 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y libdbus-1-dev libssl-dev gnome-keyring dbus-x11
-      - name: Check local weekly review
+      - name: Verify offline review and hook checks
         if: matrix.platform == 'macos-arm64'
-        run: |
-          sh -n scripts/install-weekly-review.sh
-          python3 -B tests/weekly_review.py
+        run: sh scripts/check.sh --scripts-only
       - name: Set up native Rust
         run: |
           rustup toolchain install stable --profile minimal
@@ -79,6 +77,19 @@ jobs:
           mkdir packages
           target/release/uth --version
           target/release/uth --home "$RUNNER_TEMP/uth-check" doctor
+          if [[ "${{ matrix.platform }}" == macos-arm64 ]]; then
+            COPYFILE_DISABLE=1 tar -czf packages/uth-review-tools.tar.gz \
+              scripts/weekly_review.py scripts/install-weekly-review.sh scripts/delivery.py \
+              tests/weekly_review.py tests/delivery.py
+            mkdir "$RUNNER_TEMP/review-tools"
+            tar -xzf packages/uth-review-tools.tar.gz -C "$RUNNER_TEMP/review-tools"
+            (
+              cd "$RUNNER_TEMP/review-tools"
+              sh -n scripts/install-weekly-review.sh
+              python3 -B tests/weekly_review.py
+              python3 -B tests/delivery.py
+            )
+          fi
           case "$RUNNER_OS" in
             Windows) pwsh -NoProfile -Command "Compress-Archive -Path target/release/uth.exe -DestinationPath packages/uth-${{ matrix.platform }}.zip" ;;
             Linux) tar -czf packages/uth-${{ matrix.platform }}.tar.gz -C target/release uth ;;
@@ -115,4 +126,4 @@ jobs:
           test "v$(./uth --version | awk '{print $2}')" = "$GITHUB_REF_NAME"
           COPYFILE_DISABLE=1 tar -czf uth-macos-universal.tar.gz uth
           shasum -a 256 *.tar.gz *.zip > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Use That Harness $GITHUB_REF_NAME" --generate-notes --notes "Extract the archive for your platform and put uth or uth.exe on PATH. Verify the download with SHA256SUMS. Windows binaries are unsigned. The universal macOS binary is ad hoc signed without Apple notarization. Linux packages target Ubuntu 24.04 with OpenSSL 3 and D-Bus." *.tar.gz *.zip SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Use That Harness $GITHUB_REF_NAME" --generate-notes --notes "Optional uth-review-tools.tar.gz contains the Python review tools. Extract the binary archive for your platform and put uth or uth.exe on PATH. Verify the download with SHA256SUMS. Windows binaries are unsigned. The universal macOS binary is ad hoc signed without Apple notarization. Linux packages target Ubuntu 24.04 with OpenSSL 3 and D-Bus." *.tar.gz *.zip SHA256SUMS

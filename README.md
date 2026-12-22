@@ -14,6 +14,8 @@ Get a package and `SHA256SUMS` from the [latest release](https://github.com/efek
 | Windows x64 or ARM64 | `uth-windows-x64.zip` or `uth-windows-arm64.zip` | Unsigned. Extract `uth.exe`. |
 | Linux x64 or ARM64 | `uth-linux-x64.tar.gz` or `uth-linux-arm64.tar.gz` | Built on Ubuntu 24.04 with glibc, OpenSSL 3 and D-Bus. |
 
+Starting with v0.12.0, `uth-review-tools.tar.gz` is a separate optional download. Verify it against the same checksum list and extract it into an empty folder. It contains the weekly report generator, macOS schedule installer, user delivery hook and their two offline test files. Python 3.9+ is required. From the extracted folder run `python3 -B tests/weekly_review.py` and `python3 -B tests/delivery.py`. Installing the CLI alone leaves scheduling and user hooks untouched.
+
 GitHub Actions builds and tests each target on a native runner. Pushing a version tag matching the Cargo package version publishes the packages only after the entire matrix succeeds.
 
 ## Quick start
@@ -298,6 +300,7 @@ uth review latest
 - `enable` opts into best-effort daily counts of CLI searches, empty results and successful skill reads. It also counts dispatched MCP calls and errors by registered server alias. Transport failures and tool results with `isError: true` count as errors. Weekly totals cover observed calls through UTH only. Tool names and payloads are excluded. Only audit, performance and workflow reads have separate counters. Other skill names, queries, raw messages, paths, arguments and outputs are not copied to the review store. Native reads outside UTH are invisible. A busy database may drop increments. Incomplete weeks are excluded from discovery comparisons. `uth review disable` also turns off skill feedback and clears outstanding tickets.
 - Token totals include reported cache reads and writes. Input minus cache reads per usage record is a diagnostic proxy. Providers and workloads differ. User turns are structured message events, not counts of corrections. Tool errors include explicit failures and recognized nonzero exits. Consecutive failures of the same tool need not be retries. Neither costs nor task success can be inferred from these figures.
 - The digest compares adjacent weeks, excludes missing or malformed sources and requires at least 20 samples per side before suggesting an experiment for a rising rate. This is a noise guard, not a significance test. When multiple candidates qualify, optional `--ollama /absolute/path/to/ollama` starts a temporary loopback-only Ollama process with cloud disabled. The installed `qwen3:4b-instruct-2507-q4_K_M` ranks aggregate pairs only. No model download, remote agent call, generated shell command or automatic edit. Without the model, local rankings still work.
+- For a rising tool error rate, the digest splits errors into consecutive failures of the same identified tool and all other failures. Both shares use all tool results as the denominator. Only rising shares prompt checks. Applied decisions require at least 20 baseline samples and skip follow-up weeks below 20 samples.
 - After a human decision, use `uth review decide --end YYYY-MM-DD METRIC STATE` with the report's exclusive end and printed key. States are `watch`, `dismissed`, `accepted` and `applied`. This records a decision only. Record application after verification. The next eligible full week is compared with the baseline. Change the decision to resume a dismissed experiment. Refresh the digest for updated decisions.
 - SQLite snapshots, counters, decisions and Turkish Markdown reports are under `$UTH_HOME/reviews` (default `~/.local/share/usethatharness/reviews`). They remain local until removed. Keep them out of repositories. Access through a cloud agent can share aggregates with that provider.
 
@@ -339,7 +342,7 @@ Two distinct days of negative reports in the last 14 UTC days including today pr
 
 ### Optional macOS schedule
 
-Install a stable `uth` on PATH first. Run `scripts/install-weekly-review.sh` from this checkout with macOS Python 3.9+ available at `/usr/bin/python3`. It enables counters and installs a per-user LaunchAgent for Sunday at 20:00 local time, with catch-up on login. A temporary local reviewer is enabled when Ollama is on PATH. Notification visibility depends on macOS settings. Open the result with `uth review latest`. Re-run the installer after updating the script or moving the binary.
+Install a stable `uth` on PATH first. Run `sh scripts/install-weekly-review.sh` from this checkout or the extracted review tools with macOS Python 3.9+ available at `/usr/bin/python3`. It enables counters and installs a per-user LaunchAgent for Sunday at 20:00 local time, with catch-up on login. A temporary local reviewer is enabled when Ollama is on PATH. Notification visibility depends on macOS settings. Open the result with `uth review latest`. Re-run the installer after updating the script or moving the binary.
 
 Run `scripts/install-weekly-review.sh remove` to unload the schedule and disable counters with the installed CLI. Reports remain available. To remove them, delete only your private reviews directory after stopping the schedule. Verify changes with `cargo test --locked` and `python3 -B tests/weekly_review.py` using synthetic fixtures.
 
@@ -375,6 +378,16 @@ uth memory --folder . forget tone
 ```
 
 The list shows only keys and scopes. Reads check the selected folder (by default the working directory), then its ancestors and finally global. Add and forget require an explicit scope. Add refuses to overwrite an existing key. Forget affects only the exact scope. There is no automatic injection, transcript collection, background extraction, or integration with an agent's own memory store.
+
+## Project delivery check
+
+Start the agent inside this checkout. Review both project commands in Codex with `/hooks` and trust them only after inspecting [the script](scripts/completion.py). In Claude Code check `/hooks` for [project settings](.claude/settings.json). These files apply to this repository only. Installing UTH does not enable them elsewhere.
+
+On prompt submission the hook stores one temporary metadata digest per session and checkout. On stop it removes the digest. A change in Git-listed file metadata requests one additional pass against the user's goal. A new prompt replaces any leftover digest. No prompt, answer or file contents are saved by the hook. A missing snapshot or failed check allows the turn to end. Run `python3 -B tests/completion.py` for isolated command checks.
+
+An optional [user Stop hook](scripts/delivery.py) checks the last 4,096 characters of the assistant reply for common Turkish or English offers to continue and statements of unfinished verification. It requests a single scope review, including on turns with no file changes. It reads no transcript and stores no text. It can miss unfinished work and can prompt an unnecessary extra turn. The host supplies the reply and the continuation flag. The hook returns no decision on a continuation. Run `python3 -B tests/delivery.py` to exercise it offline.
+
+For a user installation on macOS or Linux, review `scripts/delivery.py` before copying it to a private directory outside project checkouts. In the agent’s user configuration, append a command to the `Stop` hooks array, keeping other entries intact. Use an absolute path to a trusted Python 3 interpreter and the copied script, for example `/usr/bin/python3 -I -B "$HOME/.local/share/usethatharness/delivery.py"`. To remove it, delete only that hook entry and its private script copy. Check the user hook's trust status separately from project hooks. A successful script test does not imply the host has enabled the hook.
 
 ## Verify a change
 

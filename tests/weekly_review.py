@@ -34,6 +34,34 @@ class Digest(unittest.TestCase):
         previous["codex"]["malformed_lines"] = 1
         self.assertNotIn("**codex-errors**", review.report([previous, row], row["end"]))
 
+    def test_diagnose_only_rising_error_components(self):
+        a, b = week("2025-02-02", 10), week("2025-02-09", 30)
+        a["codex"]["repeated_tool_errors"] = 4
+        b["codex"]["tool_results"] = 200
+        for repeats, consecutive, other in [(0, False, True), (8, False, True),
+                                            (12, True, True), (18, True, False)]:
+            with self.subTest(repeats=repeats):
+                b["codex"]["repeated_tool_errors"] = repeats
+                text = review.report([a, b], b["end"])
+                self.assertEqual("Ardışık hata payı" in text, consecutive)
+                self.assertEqual("Diğer hata payı" in text, other)
+                if consecutive:
+                    self.assertIn(f"({repeats}/200)", text)
+                else:
+                    self.assertNotIn("tekrar deneme", text.lower())
+
+    def test_follow_up_waits_for_enough_samples(self):
+        a, b, c = week("2025-02-02"), week("2025-02-16"), week("2025-02-23", 3)
+        a["decisions"] = {"codex-errors": dict(date="2025-02-03", state="applied")}
+        b["codex"]["tool_results"] = 19
+        self.assertIn("bekleniyor", review.report([a, b], b["end"]))
+        self.assertIn("→ %3.00 (3/100)", review.report([a, b, c], c["end"]))
+
+        a["codex"]["tool_results"] = 19
+        self.assertIn("Başlangıç ölçümü yetersiz", review.report([a, c], c["end"]))
+        a["codex"]["tool_results"] = c["codex"]["tool_results"] = 20
+        self.assertIn("→ %15.00 (3/20)", review.report([a, c], c["end"]))
+
     def test_fallback_and_decision(self):
         row, old = week("2025-02-09", 22), week("2025-02-02")
         with patch.object(review, "rank", side_effect=OSError):

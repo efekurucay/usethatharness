@@ -8,6 +8,10 @@ Borrow the question from DFA minimization. If two histories look equivalent, wha
 
 For example, an approved exception and a proposed exception can mention the same site. A request to apply the rule there distinguishes them. Keep approval, scope, default, rationale and invalidation conditions. If the exception is revoked, the default must still be recoverable. See the [decision experiments](../experiments/decision_context.md).
 
+## Distribution boundary
+
+Keep [review tools](../README.md#downloads) optional. The release workflow packages an explicit list of scripts and offline tests and exercises them after extraction. Exclude agent settings, project hooks, personal activity and live model trials. A CLI installation alone must leave user hooks and scheduled tasks unchanged.
+
 ## Decisions that guide development
 
 | Question | Working rule | Where to verify |
@@ -22,9 +26,19 @@ Keep feedback advisory. A skill can be useful in one project and irrelevant in a
 
 Use the [weekly review](../README.md#weekly-coding-review) to identify repeated friction. Reproduce it with a small, shareable case and a neighboring case where the skill should stay inactive. Compare with and without the proposed change under the same conditions. Check correctness, unnecessary calls, latency and uncached input. The [five-task replay](../experiments/stabilization.md) found equal correctness and higher median cost with guidance. Keep the simpler behavior if the benefit is unclear. Reopen research on a reproducible failure or a recurring comparable signal.
 
+A rise in tool errors alone cannot justify retry advice. Compare consecutive same-tool failures and remaining failures separately against all results. Even consecutive failures can belong to distinct tasks. Use a controlled replay to distinguish them before changing retry behavior. Apply the same sample floor to [follow-up comparisons](../scripts/weekly_review.py) as to initial suggestions. Verify with [unequal weekly volumes and sparse weeks](../tests/weekly_review.py).
+
 Prefer a project test for a mechanical failure. Narrow an existing skill when its trigger is too broad. Propose a new skill only for a recurring procedure with evidence of reuse, an exclusion and a check. Require approval before sharing it.
 
 ## When should an agent take initiative?
+
+A [handoff phrase](../scripts/delivery.py) can trigger a scope review on a research-only turn. A phrase cannot establish permission, incompleteness or failure. Keep the check local, return only fixed instructions and honor the host continuation flag. Evaluate it against [ordinary replies and quoted examples](../tests/delivery.py) before broadening its triggers.
+
+The [project delivery check](../README.md#project-delivery-check) gives the agent one chance to catch premature completion after local changes. File metadata is a signal to review the task, not proof of unfinished work. Concurrent edits and touches can trigger it. Pure discussion, ignored outputs and work completed outside the checkout can escape it. Keep the check advisory, bounded and independent of transcript access. Do not execute project tests from the hook or grant authority through its continuation message.
+
+For scoped edits, derive the intended change from the governing requirement and protected values from the initial state. Check both independently. A self-reported success can validate the wrong target. The [local action pilot](../experiments/initiative.md#local-action-pilot) supports testing specific failure feedback before adding general instructions. A failed check cannot expand the scope of a repair. The [bounded correction trial](../experiments/initiative.md#bounded-correction-trial) allows one retry only inside an authorized synthetic repair. Keep live model calls out of offline checks and scheduled reviews. The [weekly digest replay](../experiments/initiative.md#weekly-digest-replay) uses the same retry boundary and rejects changes outside one comparison.
+
+Evaluate detection, consultation and delivery separately. A standing instruction can authorize a specific local correction. A later inspection-only request narrows that scope. Use the [action replay](../experiments/initiative.md#does-advice-reach-the-workspace) to check both outcomes before changing intervention guidance.
 
 A good handoff preserves the user's objective, evidence of an unmet need and the limits of the assignment. An agent should be able to finish the requested work without inventing extra work. For example, a practice plan may leave an assessed topic uncovered. An existing practice block for that topic changes the decision even when the requested output stays identical.
 

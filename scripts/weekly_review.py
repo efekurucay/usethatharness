@@ -12,8 +12,8 @@ import time
 
 WEEK = dt.timedelta(days=7)
 MODEL = "qwen3:4b-instruct-2507-q4_K_M"
+MIN_SAMPLES = 20
 EXPERIMENT = {
-    "errors": "Aynı aracı art arda başarısız çalıştıran sentetik bir görev kur. Tekrar denemeden önce çıkış kodunu sınıflandır. Başarıyı koruyarak gereksiz tekrarları azaltmayı dene.",
     "input": "Aynı görevleri temiz oturumlarda tam belge ve seçili bölümlerle çalıştır. Doğruluğu koruyarak önbellek dışı girdiyi azaltmayı dene.",
     "searches": "Bilinen beceriler ve karşılığı olmayan örneklerle aramayı sına. İlk üçte isabeti artırırken yanlış eşleşmeleri kontrol et.",
 }
@@ -45,6 +45,30 @@ def display(key, pair):
     if key.endswith("-input"):
         return f"{n / total:,.0f} ({total} ölçüm)"
     return f"%{100*n/total:.2f} ({n}/{total})"
+
+
+def experiment(key, previous, current):
+    agent, kind = key.split("-")
+    if kind != "errors":
+        return EXPERIMENT[kind]
+
+    def components(row):
+        stats = row[agent]
+        total = stats["tool_results"]
+        consecutive = stats["repeated_tool_errors"]
+        return (consecutive, total), (stats["tool_errors"] - consecutive, total)
+
+    checks = (
+        ("Ardışık hata payı", "Aynı araç farklı işler yapmış olabilir. Sentetik bir görevde aynı "
+         "işlemi ve farklı iki işlemi karşılaştır. Yalnızca gereksiz tekrar denemeleri azalt."),
+        ("Diğer hata payı", "Beklenen bir çıkış kodu hata sayılmış olabilir. Aynı araçta beklenen "
+         "boş sonuç ile gerçek arızayı sına. Arıza görünür kalmalı."),
+    )
+    findings = []
+    for (label, check), before, after in zip(checks, components(previous), components(current)):
+        if after[0] * before[1] > before[0] * after[1]:
+            findings.append(f"{label} {display(key, before)} → {display(key, after)}. {check}")
+    return " ".join(findings)
 
 
 def rank(candidates, ollama):
@@ -170,7 +194,7 @@ def report(history, end, ollama=None):
             _, decision = decisions[key]
             if decision["state"] in ("accepted", "dismissed") or row["start"] <= decision["date"]:
                 continue
-        if not prior or min(prior[1], pair[1]) < 20:
+        if not prior or min(prior[1], pair[1]) < MIN_SAMPLES:
             continue
         if pair[0] / pair[1] > prior[0] / prior[1]:
             candidates[key] = {"before": prior, "current": pair}
@@ -182,11 +206,13 @@ def report(history, end, ollama=None):
                 base = measures(weeks[date]).get(key)
                 follow = next((weeks[k] for k in sorted(weeks)
                                if weeks[k]["start"] > d["date"] and k > date
-                               and key in measures(weeks[k])), None)
-                if base and follow:
+                               and measures(weeks[k]).get(key, (0, 0))[1] >= MIN_SAMPLES), None)
+                if not base or base[1] < MIN_SAMPLES:
+                    text += " · Başlangıç ölçümü yetersiz."
+                elif follow:
                     text += f" · {display(key, base)} → {display(key, measures(follow)[key])} ({follow['end']})"
                 else:
-                    text += " · Tam karşılaştırma haftası bekleniyor."
+                    text += " · Yeterli örnek içeren tam hafta bekleniyor."
             lines.append(text)
     lines += ["", "## İnceleme önerileri"]
     try:
@@ -198,7 +224,7 @@ def report(history, end, ollama=None):
     else:
         lines.append("Öncelik yerel Qwen ile seçildi." if first else "Yerel ölçüm sırası kullanıldı.")
         for key in sorted(candidates, key=lambda k: k != first)[:3]:
-            lines.append(f"- **{key}** · {EXPERIMENT[key.split('-')[1]]}")
+            lines.append(f"- **{key}** · {experiment(key, weeks[row['start']], row)}")
     lines += ["", "Görev dağılımı değişebilir. Araç hataları beklenen çıkış kodlarını da içerebilir. "
               "Bu oranlar tek başına kaliteyi, maliyeti veya bir değişikliğin etkisini kanıtlamaz.",
               "", "Karar vermek için agent'a “UTH haftalık incelememi aç” yaz."]
