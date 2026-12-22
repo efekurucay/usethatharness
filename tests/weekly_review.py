@@ -20,6 +20,12 @@ def week(end, errors=1):
 
 
 class Digest(unittest.TestCase):
+    def test_optional_preferences_show_only_active_days(self):
+        row = week("2025-02-09")
+        self.assertNotIn("tercih bildirildi", review.report([row], row["end"]))
+        row["uth"]["preference_days"] = 2
+        self.assertIn("2 ayrı günde tercih bildirildi", review.report([row], row["end"]))
+
     def test_cannot_infer_change_from_missing_or_partial_data(self):
         row = week("2025-02-09", 22)
         previous = week("2025-02-02")

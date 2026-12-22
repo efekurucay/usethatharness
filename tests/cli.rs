@@ -1862,3 +1862,77 @@ fn docs_overview_finds_entry_points_and_checks_only_returned_pages() {
         );
     }
 }
+
+#[test]
+fn balanced_search_keeps_each_phrase_visible_before_backfilling() {
+    let c = Case::new("balanced-docs");
+    fs::write(
+        c.0.join("scope.md"),
+        "# Release scope\nLinux\n## Scope\nWindows",
+    )
+    .unwrap();
+    fs::write(c.0.join("log.md"), "# Operations\nLatest evidence from verification: Windows failed, Linux passed.\n## Evidence\nMac\n## Evidence\nUpdates\n## Evidence\nTest").unwrap();
+    c.call(&["docs", "index", "."]);
+    let usual = ["docs", "search", "scope|evidence", "--limit", "2"];
+    let hits = c.call(&usual);
+    assert_eq!(hits[0]["file"], hits[1]["file"]);
+    let args = [
+        "docs",
+        "search",
+        "scope|evidence",
+        "--limit",
+        "2",
+        "--balanced",
+    ];
+    let spread = c.call(&args);
+    assert_eq!(spread[0], hits[0]);
+    assert!(spread[1]["file"].as_str().unwrap().ends_with("log.md"));
+    let reversed = c.call(&["docs", "search", "absent|evidence|scope", "--balanced"]);
+    assert_eq!(reversed[0], spread[1]);
+    assert_eq!(reversed[1], spread[0]);
+    assert_eq!(reversed.as_array().unwrap().len(), 3);
+    fs::write(c.0.join("log.md"), "Evidence updated").unwrap();
+    assert!(!c.cmd().args(args).output().unwrap().status.success());
+    assert_eq!(c.call(&usual), hits);
+}
+
+#[test]
+fn balanced_search_skips_duplicates_and_keeps_sibling_sections() {
+    let c = Case::new("balanced-siblings");
+    fs::write(
+        c.0.join("notes.md"),
+        "# Quota policy\n## Audit\n## Quota change",
+    )
+    .unwrap();
+    c.call(&["docs", "index", "."]);
+    let hits = c.call(&["docs", "search", "quota policy|quota|audit", "--balanced"]);
+    assert_eq!(hits.as_array().unwrap().len(), 3);
+    assert_eq!(hits[0]["line"], 1);
+    assert_eq!(hits[1]["line"], 3);
+    assert_eq!(hits[2]["line"], 2);
+    assert_eq!(
+        c.call(&["docs", "search", "quota", "--balanced"]),
+        c.call(&["docs", "search", "quota"])
+    );
+}
+
+#[test]
+fn balanced_excerpt_centers_on_the_phrase_that_selected_the_passage() {
+    let c = Case::new("balanced-excerpt");
+    fs::write(
+        c.0.join("guide.md"),
+        format!(
+            "# Scope\nScope policy\n## Journal\nScope notes\n{}Evidence is pending",
+            "Other notes\n".repeat(18)
+        ),
+    )
+    .unwrap();
+    c.call(&["docs", "index", "."]);
+    let hits = c.call(&["docs", "search", "scope|evidence", "--balanced"]);
+    assert!(
+        hits[1]["excerpt"]
+            .as_str()
+            .unwrap()
+            .contains("Evidence is pending")
+    );
+}

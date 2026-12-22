@@ -1,5 +1,6 @@
 mod collector;
 mod feedback;
+mod initiative;
 
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Days, NaiveDate, Utc};
@@ -29,6 +30,14 @@ pub enum Action {
         result: String,
         #[arg(value_parser=["test","judgment"])]
         basis: String,
+    },
+    /// Recommend a response to a verified situation. Never grants permission or executes.
+    Initiative(initiative::Request),
+    /// Record an explicit local preference about optional suggestions.
+    Preference {
+        domain: initiative::Domain,
+        #[arg(value_parser=["more","less","reset"])]
+        signal: String,
     },
     /// Refresh seven UTC days ending before the given date (default today).
     Run {
@@ -112,6 +121,7 @@ fn open(root: &Path) -> Result<Connection> {
     );
     let db = Connection::open(dir.join("weekly.db"))?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS tracking(id INTEGER PRIMARY KEY,enabled INTEGER,since TEXT);
+    CREATE TABLE IF NOT EXISTS preferences(domain TEXT,day TEXT,vote INTEGER CHECK(vote IN (-1,1)),PRIMARY KEY(domain,day));
     CREATE TABLE IF NOT EXISTS daily(day TEXT,kind TEXT,n INTEGER,PRIMARY KEY(day,kind));
     CREATE TABLE IF NOT EXISTS snapshots(ending TEXT PRIMARY KEY,body TEXT);
     CREATE TABLE IF NOT EXISTS decisions(ending TEXT REFERENCES snapshots(ending),metric TEXT,decision TEXT,recorded TEXT,PRIMARY KEY(ending,metric));")?;
@@ -186,6 +196,11 @@ fn snapshot(db: &Connection, end: NaiveDate) -> Result<Value> {
     counters["searches"] = json!(searches);
     counters["skill_reads"] = json!(reads);
     counters["outcomes"] = json!(feedback::summary(db, &start, &end)?);
+    counters["preference_days"] = json!(db.query_row(
+        "SELECT count(DISTINCT day) FROM preferences WHERE day>=?1 AND day<?2",
+        params![start, end],
+        |row| row.get::<_, i64>(0)
+    )?);
     data["uth"] = counters;
     data["start"] = json!(start);
     data["end"] = json!(end);
@@ -227,6 +242,7 @@ pub fn handle(root: &Path, action: Action, compact: bool) -> Result<()> {
             tx.execute("INSERT INTO tracking VALUES(1,?1,date('now')) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,since=excluded.since WHERE enabled!=excluded.enabled",[enabled])?;
             if !enabled {
                 feedback::configure(&tx, false)?;
+                tx.execute("DELETE FROM preferences", [])?;
             }
             tx.commit()?;
             json!({"enabled":enabled})
@@ -242,6 +258,8 @@ pub fn handle(root: &Path, action: Action, compact: bool) -> Result<()> {
             result,
             basis,
         } => feedback::submit(&db, &ticket, &result, &basis)?,
+        Action::Initiative(request) => initiative::advise(&db, request)?,
+        Action::Preference { domain, signal } => initiative::record(&db, domain, &signal)?,
         Action::Run { end } => snapshot(&db, end.unwrap_or_else(today))?,
         Action::History => history(&db)?,
         Action::Latest => {

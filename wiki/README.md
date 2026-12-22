@@ -24,6 +24,12 @@ Use the [weekly review](../README.md#weekly-coding-review) to identify repeated 
 
 Prefer a project test for a mechanical failure. Narrow an existing skill when its trigger is too broad. Propose a new skill only for a recurring procedure with evidence of reuse, an exclusion and a check. Require approval before sharing it.
 
+## When should an agent take initiative?
+
+A good handoff preserves the user's objective, evidence of an unmet need and the limits of the assignment. An agent should be able to finish the requested work without inventing extra work. For example, a practice plan may leave an assessed topic uncovered. An existing practice block for that topic changes the decision even when the requested output stays identical.
+
+When a topic search crowds out one side of the question, use [balanced search](../README.md#project-knowledge) with separate phrases for the requirement and its coverage. Check scope, dates and approvals in the returned sources. Ranking cannot decide which source governs. Missing evidence leaves coverage unknown. The [initiative experiment](../experiments/initiative.md) separates noticing a gap from choosing how to respond. The [optional advisory command](../README.md#optional-initiative-advice) accepts a classification from the caller. It leaves tool execution and authorization outside the recommendation. Explicit local feedback can adjust the timing of optional suggestions only. Test new policies against empty and swapped profiles. A preference cannot grant permission. Keep prompts experimental until paired tests show added value without worse deliverables or needless interruptions.
+
 ## Try UTH on itself
 
 From this repository, follow the [setup instructions](../README.md#add-a-project-optional) if needed. In a disposable catalog, `uth --home "$TEMP_HOME" docs index .` indexes this checkout when `TEMP_HOME` is a fresh private directory. Use the same home for each command.

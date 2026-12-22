@@ -245,6 +245,7 @@ From a project root, index selected Markdown directories. Each scope has its own
 uth docs index wiki
 uth docs info
 uth docs search 'release owner|ticket branch'
+uth docs search 'requirements|test results' --balanced --limit 2
 uth docs related wiki/README.md
 uth docs check
 uth docs refresh
@@ -253,6 +254,8 @@ uth docs refresh
 Use `uth docs overview` when you lack a starting page or search term. It lists up to six pages (`--limit 1..20`) with paths, indexed backlink counts and the first Markdown heading and line when available. It prefers the active checkout, then README and index pages, more incoming links, shallower paths and alphabetical order. It checks the contents of returned pages against the index. Run `docs check` to detect other changes that could affect ranking. Inspect the source and any decision notices before acting.
 
 Use `--folder DIR` for a different scope. Supply absolute document roots or paths relative to the working directory. All roots must be inside the scope. A successful index build replaces its root set. A failed build leaves the last committed index in effect. Resolution skips empty database files left by an interrupted first build. A local index up to the checkout root wins. A linked Git worktree with a verified backlink then inherits the main checkout's nearest index. `docs overview`, `docs search` and `docs related` mark inherited results and documents across Git checkout boundaries with `shared_scope`. Its value is the resolved index folder. One index may cover several repositories. Check the cited rule against the active branch even when `docs check` is clean. The marker does not determine whether a change was merged. To isolate a worktree, index its own wiki there. Check `docs info` before refreshing, as refresh rebuilds the resolved index. Ordinary directories use their nearest indexed ancestor. Remove only deletes the exact scope's index with `uth docs remove`. Hidden paths, symlinks, build outputs and dependency trees are skipped. Search uses literal FTS phrases separated by a quoted pipe. Each search reads and verifies each matched document once, rejects stale content and locates each match inside its indexed passage. Excerpts can continue past a size split but stop at the next section heading. Refresh after edits, moves or additions, as fresh terms cannot match until indexed. Code Mode can call `await catalog.docs("first phrase|second phrase")`.
+
+Use `docs search 'requirements|test results' --balanced --limit 2` when two phrases represent different evidence needs. Each phrase gets a turn in input order, ranked independently, skipping passages already returned. The limit covers the whole response. Empty lists drop out and other phrases fill spare places. Two sections in the same file can both qualify. The matching text can establish a requirement without establishing its current state. Check both sources before suggesting extra work. The default search ranks all alternatives together. Balanced search runs one bounded local query per distinct phrase (up to 16).
 
 `docs related FILE` accepts an indexed source path relative to the current directory or absolute. It returns up to six neighboring documents (use `--limit 1..20`). For outgoing links the line belongs to FILE, for incoming links it belongs to the other document. The index recognizes simple Markdown links, backtick paths and unique ADR identifiers like `ADR-009`. It skips backtick and tilde fenced code blocks. Search and related expose Status lines near the start of ADR files. Verify the text before acting on a reference.
 
@@ -297,6 +300,28 @@ uth review latest
 - The digest compares adjacent weeks, excludes missing or malformed sources and requires at least 20 samples per side before suggesting an experiment for a rising rate. This is a noise guard, not a significance test. When multiple candidates qualify, optional `--ollama /absolute/path/to/ollama` starts a temporary loopback-only Ollama process with cloud disabled. The installed `qwen3:4b-instruct-2507-q4_K_M` ranks aggregate pairs only. No model download, remote agent call, generated shell command or automatic edit. Without the model, local rankings still work.
 - After a human decision, use `uth review decide --end YYYY-MM-DD METRIC STATE` with the report's exclusive end and printed key. States are `watch`, `dismissed`, `accepted` and `applied`. This records a decision only. Record application after verification. The next eligible full week is compared with the baseline. Change the decision to resume a dismissed experiment. Refresh the digest for updated decisions.
 - SQLite snapshots, counters, decisions and Turkish Markdown reports are under `$UTH_HOME/reviews` (default `~/.local/share/usethatharness/reviews`). They remain local until removed. Keep them out of repositories. Access through a cloud agent can share aggregates with that provider.
+
+### Optional initiative advice
+
+Use this local experiment when deciding whether to interrupt a user. The agent checks the applicable requirement and current evidence first. The CLI accepts the caller's classification. It cannot inspect intent, execute an action or grant permission.
+
+```sh
+uth docs search 'scope|progress' --balanced --limit 2
+uth review initiative coding covered
+uth review initiative research unknown --blocking
+uth review initiative study optional --mid-task
+uth review initiative writing required --no-time
+```
+
+- `covered`, `excluded` and `proposal` return `silent`. Investigate `unknown` locally. Add `--blocking` only if an unresolved fact prevents delivery and requires a question.
+- `required` means a verified unmet requirement. It returns `suggest`, or `ask` if it cannot fit (`--no-time`). Only an already authorized reversible local step can qualify for `--authorized-local` and return `act`. The caller is responsible for verifying that condition. External actions still require their own authorization.
+- `optional` means a verified opportunity. A suggestion waits for a natural boundary by default. Use `--mid-task` during work or `--no-time` to suppress a suggestion that cannot fit. Keep internal notes separate from user-facing drafts.
+
+Feedback is voluntary. After `uth review enable`, use `uth review preference study more` or `uth review preference study less` only for an explicit user preference. Use `uth review preference study reset` to clear the domain. Domains are coding, study, research and writing, shared by projects using the same UTH home. No transcript, project path or task text is stored in these rows.
+
+The last signal for each UTC day counts once. Over 28 days including today, two net days of `more` permit optional suggestions mid-task. Two net days of `less` suppress them even at delivery. This threshold is experimental. Preferences never affect required work or authorization. Expired rows are ignored and pruned on the next preference write. `uth review disable` clears all such rows. Weekly snapshots retain only the number of days with signals. A reset leaves historical aggregates intact.
+
+See the [discovery and policy trials](experiments/initiative.md#autonomous-discovery) for limits and reproduction. This protocol is opt-in and does not run in the background.
 
 ### Optional local skill feedback
 

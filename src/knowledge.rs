@@ -28,6 +28,9 @@ enum Action {
     /// Find passages from the nearest indexed ancestor.
     Search {
         query: String,
+        /// Give each phrase a turn in query order, skipping repeated passages.
+        #[arg(long)]
+        balanced: bool,
         #[arg(long, default_value_t = 3)]
         limit: usize,
     },
@@ -353,14 +356,17 @@ pub fn handle(base: &Path, args: Docs) -> Result<Value> {
             json!({"scope":scope,"roots":roots,"passages":db.query_row("SELECT count(*) FROM sources",[],|r|r.get::<_,usize>(0))?}),
         ),
         Action::Refresh => build(&mut db, roots, scope),
-        Action::Search { query, limit } => {
+        Action::Search {
+            query,
+            limit,
+            balanced,
+        } => {
             ensure!((1..=20).contains(&limit), "Use a limit of 1 to 20");
             let phrases = alternatives(&query)?;
-            let expr = phrases
+            let expressions = phrases
                 .iter()
                 .map(|s| format!("\"{}\"", s.replace('"', "\"\"")))
-                .collect::<Vec<_>>()
-                .join(" OR ");
+                .collect::<Vec<_>>();
             // Consecutive source IDs follow the file's passage boundaries, including headings.
             let passage = |row: &rusqlite::Row<'_>| {
                 Ok((
@@ -371,6 +377,7 @@ pub fn handle(base: &Path, args: Docs) -> Result<Value> {
                 ))
             };
             let mut ranked = Vec::new();
+            let mut focus = Vec::new();
             let id = query.trim().to_ascii_uppercase();
             if crate::relations::adr(&id) == Some(id.as_str()) {
                 // A decision ID may occur only in the filename. Keep other checkouts
@@ -401,17 +408,46 @@ pub fn handle(base: &Path, args: Docs) -> Result<Value> {
                      LEFT JOIN sources n ON n.id=s.id+1 AND n.file=s.file
                      WHERE passages MATCH ? ORDER BY bm25(passages,5,1),s.id LIMIT ?",
                 )?;
-                for row in stmt.query_map(params![expr, limit], passage)? {
-                    let candidate = row?;
-                    if ranked[..named]
-                        .iter()
-                        .any(|r| r.0 == candidate.0 && r.1 == candidate.1)
-                    {
-                        continue;
+                if balanced && expressions.len() > 1 {
+                    // One bounded list per phrase, with at most 16 phrases and 20 rows each.
+                    let mut lists = Vec::new();
+                    for expr in &expressions {
+                        lists.push(
+                            stmt.query_map(params![expr, limit], passage)?
+                                .collect::<rusqlite::Result<Vec<_>>>()?
+                                .into_iter(),
+                        );
                     }
-                    ranked.push(candidate);
-                    if ranked.len() == limit {
-                        break;
+                    loop {
+                        let before = ranked.len();
+                        for (phrase, list) in phrases.iter().zip(&mut lists) {
+                            if let Some(hit) =
+                                list.find(|c| !ranked.iter().any(|r| r.0 == c.0 && r.1 == c.1))
+                            {
+                                focus.push(phrase);
+                                ranked.push(hit);
+                                if ranked.len() == limit {
+                                    break;
+                                }
+                            }
+                        }
+                        if ranked.len() == limit || ranked.len() == before {
+                            break;
+                        }
+                    }
+                } else {
+                    for row in stmt.query_map(params![expressions.join(" OR "), limit], passage)? {
+                        let candidate = row?;
+                        if ranked[..named]
+                            .iter()
+                            .any(|r| r.0 == candidate.0 && r.1 == candidate.1)
+                        {
+                            continue;
+                        }
+                        ranked.push(candidate);
+                        if ranked.len() == limit {
+                            break;
+                        }
                     }
                 }
             }
@@ -447,7 +483,11 @@ pub fn handle(base: &Path, args: Docs) -> Result<Value> {
                     source.by_ref().take(first - position).for_each(drop);
                     position = first;
                     let length = next.unwrap_or(usize::MAX) - first;
-                    let (offset, start) = excerpt_start(source.clone().take(length), &phrases);
+                    // Another query term can occur earlier in the same passage.
+                    let terms = focus
+                        .get(rank)
+                        .map_or(phrases.as_slice(), |p| std::slice::from_ref(*p));
+                    let (offset, start) = excerpt_start(source.clone().take(length), terms);
                     // A size split can separate a label from its value.
                     let excerpt = source
                         .clone()

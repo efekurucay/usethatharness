@@ -144,6 +144,8 @@ def report(history, end, ollama=None):
     else:
         lines.append("- UTH · Tam haftalık sayaç verisi yok.")
     lines += feedback_lines(u, weeks.get(row["start"], {}).get("uth", {}))
+    if u.get("preference_days"):
+        lines.append(f"- İsteğe bağlı öneriler için {u['preference_days']} ayrı günde tercih bildirildi.")
     servers = u.get("mcp_servers", {})
     if servers:
         lines += ["", "## UTH üzerinden gözlenen MCP çağrıları",

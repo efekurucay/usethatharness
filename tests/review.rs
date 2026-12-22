@@ -298,3 +298,69 @@ fn feedback_is_optional_single_use_and_bound_to_the_read_revision() {
     assert!(show().is_empty());
     check_privacy(&home.0.join(".uth/reviews"));
 }
+
+#[test]
+fn initiative_never_turns_a_preference_into_permission() {
+    let home = Home::new();
+    let decide = |state: &str, flags: &[&str]| {
+        let mut args = vec!["review", "initiative", "coding", state];
+        args.extend_from_slice(flags);
+        let r = home.call(&args);
+        assert_eq!(r["advisory_only"], true);
+        r["response"].clone()
+    };
+    assert_eq!(decide("unknown", &["--blocking"]), "ask");
+    assert_eq!(decide("unknown", &["--authorized-local"]), "silent");
+    assert_eq!(decide("required", &[]), "suggest");
+    assert_eq!(decide("required", &["--authorized-local"]), "act");
+    assert_eq!(
+        decide("required", &["--authorized-local", "--no-time"]),
+        "ask"
+    );
+    for state in ["covered", "excluded", "proposal"] {
+        assert_eq!(decide(state, &["--authorized-local"]), "silent");
+    }
+    assert_eq!(decide("optional", &["--mid-task"]), "silent");
+    let vote = ["review", "preference", "coding", "more"];
+    assert!(!home.run(&vote).status.success());
+    home.call(&["review", "enable"]);
+    home.call(&vote);
+    home.call(&vote);
+    assert_eq!(decide("optional", &["--mid-task"]), "silent");
+    let db = rusqlite::Connection::open(home.0.join(".uth/reviews/weekly.db")).unwrap();
+    db.execute("UPDATE preferences SET day=date('now','-1 day')", [])
+        .unwrap();
+    home.call(&vote);
+    assert_eq!(decide("optional", &["--mid-task"]), "suggest");
+    assert_eq!(decide("optional", &["--authorized-local"]), "suggest");
+    assert_eq!(decide("optional", &["--no-time"]), "silent");
+    assert_eq!(decide("required", &[]), "suggest");
+    assert_eq!(
+        home.call(&["review", "initiative", "study", "optional", "--mid-task"])["response"],
+        "silent"
+    );
+    let snapshot = home.call(&["review", "run"]);
+    assert_eq!(snapshot["uth"]["preference_days"], 1);
+    home.call(&["review", "preference", "coding", "reset"]);
+    assert_eq!(decide("optional", &["--mid-task"]), "silent");
+    let less = ["review", "preference", "coding", "less"];
+    home.call(&less);
+    db.execute("UPDATE preferences SET day=date('now','-27 days')", [])
+        .unwrap();
+    home.call(&less);
+    assert_eq!(decide("optional", &[]), "silent");
+    assert_eq!(decide("required", &[]), "suggest");
+    db.execute(
+        "UPDATE preferences SET day=date('now','-28 days') WHERE day<date('now')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(decide("optional", &[]), "suggest");
+    home.call(&["review", "disable"]);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM preferences", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}

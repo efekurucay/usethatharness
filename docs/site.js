@@ -14,9 +14,9 @@ const examples = {
   ],
   wiki: [
     "$ uth docs index wiki","  18 files indexed",
-    "$ uth docs search 'release owner|deploy'","  wiki/release.md:24\n  The on-call engineer signs off on releases.",
-    "$ uth docs related wiki/release.md --review","  ADR-012 amends the approval rule.",
-    "Check the cited clause and any amendments. For shared_scope results, verify the rule against the active checkout."
+    "$ uth docs search 'scope|progress' --balanced --limit 2","  wiki/release.md:24  Staging test required.\n  wiki/checks.md:8    Staging test passed.",
+    "$ uth review initiative coding covered","  silent · no additional work",
+    "Check the requirement and its evidence before suggesting more work. Initiative advice never runs an action."
   ],
   vault: [
     "$ cd projects/store","$ uth vault which SERVICE_KEY",
