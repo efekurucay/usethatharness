@@ -1231,6 +1231,10 @@ fn docs_mark_only_cross_checkout_hits_under_one_index() {
     .unwrap();
     fs::write(c.0.join("manual/rule.md"), "quota").unwrap();
     let scope = c.call(&["docs", "index", "app/wiki", "manual"])["scope"].clone();
+    let overview = c.call(&["docs", "--folder", "app/src", "overview"]);
+    assert!(overview[0]["file"].as_str().unwrap().ends_with("local.md"));
+    assert!(overview[0].get("shared_scope").is_none());
+    assert_eq!(overview[1]["shared_scope"], scope);
     let hits = c.call(&["docs", "--folder", "app/src", "search", "quota"]);
     assert_eq!(hits.as_array().unwrap().len(), 2);
     for hit in hits.as_array().unwrap() {
@@ -1821,4 +1825,40 @@ fn drift_identifies_only_direct_unchanged_dependents_and_amendment_targets() {
     let missing = check();
     assert_eq!(missing["review_candidates"].as_array().unwrap().len(), 20);
     assert_eq!(missing["omitted_candidates"], 3);
+}
+
+#[test]
+fn docs_overview_finds_entry_points_and_checks_only_returned_pages() {
+    let c = Case::new("overview");
+    fs::create_dir(c.0.join("wiki")).unwrap();
+    for (file, body) in [
+        (
+            "README.md",
+            "```md\n# Example\n```\n# Start here\nPrivate body\n[policy](ADR-001.md)",
+        ),
+        ("ADR-001.md", "# Policy\nStatus: Accepted"),
+        ("ADR-002.md", "Status: Proposed\nAmends: ADR-001"),
+        ("a.md", "Unlinked"),
+    ] {
+        fs::write(c.0.join("wiki").join(file), body).unwrap();
+    }
+    c.call(&["docs", "index", "wiki"]);
+    fs::write(c.0.join("wiki/a.md"), "Changed").unwrap();
+    let hits = c.call(&["docs", "overview", "--limit", "2"]);
+    assert_eq!(hits.as_array().unwrap().len(), 2);
+    assert_eq!(hits[0]["title"], "Start here");
+    assert_eq!(hits[0]["line"], 4);
+    assert!(!hits.to_string().contains("Private body"));
+    assert_eq!(hits[1]["title"], "Policy");
+    assert_eq!(hits[1]["indexed_notices"], 1);
+    for limit in ["0", "4", "21"] {
+        assert!(
+            !c.cmd()
+                .args(["docs", "overview", "--limit", limit])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
 }

@@ -34,6 +34,11 @@ enum Action {
     /// Rebuild the nearest index from its registered roots.
     Refresh,
     Info,
+    /// Find starting pages when you don't know a search term.
+    Overview {
+        #[arg(long, default_value_t = 6)]
+        limit: usize,
+    },
     /// Compare indexed document hashes and paths with the current files.
     Check,
     /// Show direct Markdown references, ADRs and backlinks.
@@ -264,6 +269,69 @@ pub fn handle(base: &Path, args: Docs) -> Result<Value> {
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let mut result = match args.action {
+        Action::Overview { limit } => {
+            ensure!(graph, "Run uth docs refresh to index document links");
+            ensure!((1..=20).contains(&limit), "Use a limit of 1 to 20");
+            let active = checkout_below(&dir, scope);
+            let mut stmt = db.prepare(
+                "SELECT d.file,d.digest,count(l.src) FROM documents d
+                 LEFT JOIN links l ON l.dst=d.file AND l.src<>d.file GROUP BY d.file ORDER BY d.file",
+            )?;
+            let mut pages = stmt
+                .query_map([], |row| {
+                    Ok((
+                        PathBuf::from(row.get::<_, String>(0)?),
+                        row.get::<_, Vec<u8>>(1)?,
+                        row.get::<_, usize>(2)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut folders = BTreeMap::new();
+            pages.sort_by_cached_key(|(file, _, refs)| {
+                let parent = file.parent().unwrap();
+                let shared = *folders
+                    .entry(parent.to_owned())
+                    .or_insert_with(|| checkout_below(parent, scope) != active);
+                let entry = file.file_stem().is_some_and(|name| {
+                    name.eq_ignore_ascii_case("readme") || name.eq_ignore_ascii_case("index")
+                });
+                (
+                    shared,
+                    !entry,
+                    std::cmp::Reverse(*refs),
+                    file.components().count(),
+                )
+            });
+            let mut hits = vec![];
+            for (file, digest, refs) in pages.into_iter().take(limit) {
+                ensure!(
+                    file.canonicalize().ok().as_ref() == Some(&file),
+                    "Source moved. Run uth docs refresh"
+                );
+                let text = fs::read_to_string(&file)?;
+                ensure!(
+                    Sha256::digest(text.as_bytes())[..] == digest,
+                    "Source changed. Run uth docs refresh"
+                );
+                let mut hit = json!({"file":file,"indexed_backlinks":refs});
+                if let Some((i, (line, _))) = markdown_lines(&text)
+                    .enumerate()
+                    .find(|(_, (line, fenced))| !fenced && is_heading(line))
+                {
+                    hit["title"] = json!(
+                        line.trim_start_matches('#')
+                            .trim()
+                            .chars()
+                            .take(120)
+                            .collect::<String>()
+                    );
+                    hit["line"] = json!(i + 1);
+                }
+                hits.push(hit);
+            }
+            crate::relations::attach_decisions(&db, &mut hits, notices)?;
+            Ok(Value::Array(hits))
+        }
         Action::Check => {
             ensure!(graph, "Run uth docs refresh to index document links");
             crate::relations::check(&db, inventory(&roots, scope)?, notices)

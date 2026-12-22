@@ -28,6 +28,7 @@ Prefer a project test for a mechanical failure. Narrow an existing skill when it
 
 From this repository, follow the [setup instructions](../README.md#add-a-project-optional) if needed. In a disposable catalog, `uth --home "$TEMP_HOME" docs index .` indexes this checkout when `TEMP_HOME` is a fresh private directory. Use the same home for each command.
 
+- When the topic is unknown, use `uth docs overview` to locate entry pages. Link counts guide discovery and carry no approval weight.
 - Search for `product vision` and follow the decision experiment link. A fresh session should be able to explain why a proposal alone cannot override an accepted rule.
 - Use `docs related wiki/README.md` to trace the sources. Inspect `docs check` before refresh to see which unchanged pages may need review.
 - Use [skill feedback](../README.md#optional-local-skill-feedback) only for material use. Test duplicate reports and changed skill text with synthetic data. Keep raw conversations, private paths and credentials out of fixtures.
