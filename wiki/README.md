@@ -32,7 +32,7 @@ Prefer a project test for a mechanical failure. Narrow an existing skill when it
 
 ## When should an agent take initiative?
 
-A [handoff phrase](../scripts/delivery.py) can trigger a scope review on a research-only turn. A phrase cannot establish permission, incompleteness or failure. Keep the check local, return only fixed instructions and honor the host continuation flag. Evaluate it against [ordinary replies and quoted examples](../tests/delivery.py) before broadening its triggers.
+The [user Stop hook](../scripts/delivery.py) keeps the default transcript-free and limits it to explicit unfinished checks. An opt-in local judge compares likely handoffs with the current request because the same offer can be appropriate after a review and premature after an implementation request. Only a continuation verdict can request one scope review. The judge cannot grant permissions, issue commands or certify completion. Preserve silence on missing evidence and host continuation turns. Check [offline boundaries](../tests/delivery.py) and [paired cases](../experiments/delivery_judge.md) before expanding coverage.
 
 The [project delivery check](../README.md#project-delivery-check) gives the agent one chance to catch premature completion after local changes. File metadata is a signal to review the task, not proof of unfinished work. Concurrent edits and touches can trigger it. Pure discussion, ignored outputs and work completed outside the checkout can escape it. Keep the check advisory, bounded and independent of transcript access. Do not execute project tests from the hook or grant authority through its continuation message.
 
