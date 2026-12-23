@@ -1,5 +1,7 @@
 import datetime as dt
 import importlib.util
+import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -62,9 +64,48 @@ class Digest(unittest.TestCase):
         a["codex"]["tool_results"] = c["codex"]["tool_results"] = 20
         self.assertIn("→ %15.00 (3/20)", review.report([a, c], c["end"]))
 
+    def test_codex_receives_only_eligible_pairs(self):
+        old, row = week("2025-02-02"), week("2025-02-09", 22)
+        row["uth"]["transitions"] = {"stop": {"unfinished_signal": 2}}
+        row["uth"]["mcp_servers"] = {"private-name": {"calls": 1, "errors": 0}}
+        def respond(command, **kwargs):
+            self.assertIn(review.MODEL, command)
+            self.assertIn("--ephemeral", command)
+            self.assertIn("read-only", command)
+            self.assertNotIn("private-name", kwargs["input"])
+            self.assertNotIn("unfinished_signal", kwargs["input"])
+            self.assertEqual(json.loads(kwargs["input"].splitlines()[-1]),
+                             {"codex-errors": {"before": [1, 100], "current": [22, 100], "repeated": [0, 0]}})
+            result = dict.fromkeys(review.FIELDS, "Örnek değerlendirme.")
+            result["first"] = "codex-errors"
+            (kwargs["cwd"] / "result.json").write_text(json.dumps(result))
+        with patch.object(review.subprocess, "run", side_effect=respond) as call:
+            review.report([old, row], row["end"])
+            review.report([row], row["end"], "codex")
+            call.assert_not_called()
+            text = review.report([old, row], row["end"], "codex")
+            call.assert_called_once()
+            self.assertIn("| stop | `unfinished_signal` | 2 |", text)
+            self.assertIn("Geri alma koşulu · Örnek değerlendirme.", text)
+
+    def test_untrusted_or_unavailable_review_preserves_report(self):
+        old, row = week("2025-02-02"), week("2025-02-09", 22)
+        valid = dict.fromkeys(review.FIELDS, "Örnek")
+        for result in (dict(valid, first="invented"), dict(valid, first="codex-errors", reason="bad\n# heading"),
+                       {}, None):
+            def respond(command, **kwargs):
+                if result is None:
+                    raise subprocess.TimeoutExpired(command, 180)
+                (kwargs["cwd"] / "result.json").write_text(json.dumps(result))
+            with patch.object(review.subprocess, "run", side_effect=respond):
+                text = review.report([old, row], row["end"], "codex")
+                self.assertIn("alınamadı", text)
+                self.assertIn("**codex-errors**", text)
+                self.assertNotIn("heading", text)
+
     def test_fallback_and_decision(self):
         row, old = week("2025-02-09", 22), week("2025-02-02")
-        with patch.object(review, "rank", side_effect=OSError):
+        with patch.object(review, "assess", side_effect=OSError):
             self.assertIn("**codex-errors**", review.report([old, row], row["end"], "missing"))
         old["decisions"] = {"codex-errors": dict(date="2025-02-03", state="applied")}
         text = review.report([old, row], row["end"])
@@ -106,7 +147,7 @@ class Digest(unittest.TestCase):
             folder = Path(tmp)
             (folder / "reviews").mkdir()
             args = SimpleNamespace(home=folder, end=dt.date(2025, 2, 9), scheduled=True,
-                                   ollama=None, uth="uth")
+                                   codex=None, uth="uth")
             with patch.object(review.subprocess, "check_output", return_value=b"[]"), \
                  patch.object(review, "report", return_value="ok"), \
                  patch.object(review.subprocess, "run") as notify:

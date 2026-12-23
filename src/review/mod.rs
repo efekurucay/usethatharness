@@ -1,6 +1,7 @@
 mod collector;
 mod feedback;
 mod initiative;
+mod trace;
 
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Days, NaiveDate, Utc};
@@ -33,6 +34,13 @@ pub enum Action {
     },
     /// Recommend a response to a verified situation. Never grants permission or executes.
     Initiative(initiative::Request),
+    /// Inspect local decisions or replay initiative rules without executing actions.
+    Trace {
+        #[arg(default_value="list",value_parser=["on","off","list","replay"])]
+        mode: String,
+        #[arg(long, default_value_t=20, value_parser=clap::value_parser!(u32).range(1..=500))]
+        limit: u32,
+    },
     /// Record an explicit local preference about optional suggestions.
     Preference {
         domain: initiative::Domain,
@@ -126,6 +134,7 @@ fn open(root: &Path) -> Result<Connection> {
     CREATE TABLE IF NOT EXISTS snapshots(ending TEXT PRIMARY KEY,body TEXT);
     CREATE TABLE IF NOT EXISTS decisions(ending TEXT REFERENCES snapshots(ending),metric TEXT,decision TEXT,recorded TEXT,PRIMARY KEY(ending,metric));")?;
     feedback::setup(&db)?;
+    trace::setup(&db)?;
     Ok(db)
 }
 
@@ -201,6 +210,7 @@ fn snapshot(db: &Connection, end: NaiveDate) -> Result<Value> {
         params![start, end],
         |row| row.get::<_, i64>(0)
     )?);
+    counters["transitions"] = trace::summary(db, &start, &end)?;
     data["uth"] = counters;
     data["start"] = json!(start);
     data["end"] = json!(end);
@@ -242,6 +252,7 @@ pub fn handle(root: &Path, action: Action, compact: bool) -> Result<()> {
             tx.execute("INSERT INTO tracking VALUES(1,?1,date('now')) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,since=excluded.since WHERE enabled!=excluded.enabled",[enabled])?;
             if !enabled {
                 feedback::configure(&tx, false)?;
+                trace::configure(&tx, false)?;
                 tx.execute("DELETE FROM preferences", [])?;
             }
             tx.commit()?;
@@ -258,6 +269,7 @@ pub fn handle(root: &Path, action: Action, compact: bool) -> Result<()> {
             result,
             basis,
         } => feedback::submit(&db, &ticket, &result, &basis)?,
+        Action::Trace { mode, limit } => trace::handle(&db, &mode, limit)?,
         Action::Initiative(request) => initiative::advise(&db, request)?,
         Action::Preference { domain, signal } => initiative::record(&db, domain, &signal)?,
         Action::Run { end } => snapshot(&db, end.unwrap_or_else(today))?,

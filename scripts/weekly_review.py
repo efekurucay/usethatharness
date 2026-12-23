@@ -1,17 +1,14 @@
-"""Private weekly UTH digest. Only numeric comparisons reach the optional local model."""
+"""Private weekly UTH digest. Only eligible aggregate comparisons reach the optional Codex reviewer."""
 import argparse
 import datetime as dt
-import http.client
 import json
 import os
 from pathlib import Path
-import socket
 import subprocess
 import tempfile
-import time
 
 WEEK = dt.timedelta(days=7)
-MODEL = "qwen3:4b-instruct-2507-q4_K_M"
+MODEL = "gpt-6.3-astra"
 MIN_SAMPLES = 20
 EXPERIMENT = {
     "input": "Aynı görevleri temiz oturumlarda tam belge ve seçili bölümlerle çalıştır. Doğruluğu koruyarak önbellek dışı girdiyi azaltmayı dene.",
@@ -71,50 +68,49 @@ def experiment(key, previous, current):
     return " ".join(findings)
 
 
-def rank(candidates, ollama):
-    """Constrain the model to choosing a supported hypothesis. Never execute model text."""
-    if not ollama or len(candidates) < 2:
-        return None
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    env = dict(os.environ, OLLAMA_HOST=f"127.0.0.1:{port}", OLLAMA_NO_CLOUD="1")
-    server = subprocess.Popen([ollama, "serve"], env=env, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL)
-    try:
-        for _ in range(50):
-            if server.poll() is not None:
-                return None
-            try:
-                with socket.create_connection(("127.0.0.1", port), timeout=1):
-                    break
-            except OSError:
-                time.sleep(.1)
-        else:
-            return None
-        schema = {"type": "object", "properties": {
-            "first": {"type": "string", "enum": list(candidates)}}, "required": ["first"]}
-        prompt = ("Pick one coding workflow metric to investigate first. Weigh relative increase "
-                  "and sample size. Errors and empty searches are fractions. Input is uncached "
-                  "tokens per usage record. Do not assume causality. Each pair is numerator and "
-                  "denominator. " + json.dumps(candidates))
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=80)
-        try:
-            conn.request("POST", "/api/generate", json.dumps(dict(
-                model=MODEL, prompt=prompt, stream=False, format=schema, keep_alive=0,
-                options=dict(temperature=0, seed=42, num_predict=64))), {"Content-Type": "application/json"})
-            result = json.load(conn.getresponse())
-            choice = json.loads(result["response"])["first"]
-            return choice if choice in candidates else None
-        finally:
-            conn.close()
-    finally:
-        server.terminate()
-        try:
-            server.wait(timeout=8)
-        except subprocess.TimeoutExpired:
-            server.kill()
-            server.wait()
+FIELDS = {"reason": "Gerekçe", "alternative": "Alternatif açıklama",
+          "experiment": "Deney", "success": "Başarı ölçütü", "rollback": "Geri alma koşulu"}
+
+
+def assess(candidates, codex):
+    schema = {"type": "object", "additionalProperties": False,
+              "properties": {"first": {"type": "string", "enum": list(candidates)},
+                             **{key: {"type": "string"} for key in FIELDS}},
+              "required": ["first", *FIELDS]}
+    prompt = """Review adjacent weekly coding metrics. Use only the supplied data, no tools.
+Choose one metric for investigation, weighing absolute changes and sample sizes. Each pair
+is [numerator, denominator]. Errors and empty searches are fractions. Input means uncached
+tokens per usage record. For errors, repeated is the count of consecutive same-tool failures
+within all errors. Compare repeated and remaining errors separately using all results as denominator.
+Only test the rising component: contrast expected nonzero exits with actual failures for remaining
+errors, or repeated identical calls with different calls to one tool for consecutive failures.
+For empty searches compare known matches with intentional misses. For input compare full vs
+selected context on identical tasks. Never invent a specific bug or assume a baseline. Counts cannot establish causality, cost or quality. Tasks may differ,
+nonzero exits and empty searches may be expected. In Turkish give a concise reason, a plausible
+alternative, the smallest synthetic paired test including a negative control, measurable success
+and a rollback condition. One plain sentence per field, no markdown, links or commands.
+""" + json.dumps(candidates)
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        (folder / "schema.json").write_text(json.dumps(schema))
+        subprocess.run([codex, "exec", "--ignore-user-config", "--no-subagents",
+                        "--disable", "apps", "--disable", "plugins", "--disable", "hooks",
+                        "--disable", "shell_tool", "--disable", "unified_exec",
+                        "--ephemeral", "--skip-git-repo-check", "-s", "read-only",
+                        "-m", MODEL, "-c", 'model_reasoning_effort="high"',
+                        "-c", "project_doc_max_bytes=0", "-c", 'web_search="disabled"',
+                        "--output-schema", "schema.json", "-o", "result.json", "-"],
+                       cwd=folder, input=prompt, text=True, check=True, timeout=180,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        result = json.loads((folder / "result.json").read_text())
+    if not isinstance(result, dict) or set(result) != set(schema["required"]) or result["first"] not in candidates:
+        raise ValueError("Unexpected weekly recommendation")
+    for key in FIELDS:
+        value = result[key]
+        if (not isinstance(value, str) or not value.strip() or len(value) > 500
+                or not value.isprintable() or any(c in value for c in "<>[]`") or "://" in value):
+            raise ValueError("Invalid weekly explanation")
+    return result
 
 
 def feedback_lines(current, previous):
@@ -144,7 +140,7 @@ def feedback_lines(current, previous):
     return lines
 
 
-def report(history, end, ollama=None):
+def report(history, end, codex=None):
     weeks = {r["end"]: r for r in history if r["end"] <= end}
     row = weeks[end]
     now = measures(row)
@@ -170,6 +166,14 @@ def report(history, end, ollama=None):
     lines += feedback_lines(u, weeks.get(row["start"], {}).get("uth", {}))
     if u.get("preference_days"):
         lines.append(f"- İsteğe bağlı öneriler için {u['preference_days']} ayrı günde tercih bildirildi.")
+    transitions = u.get("transitions", {})
+    if transitions:
+        lines += ["", "## Gözlenen kararlar", "",
+                  "Kayıtlar eksik olabilir. Öneriler ve kontrol sinyalleri işin tamamlandığını göstermez.",
+                  "", "| Kaynak | Karar nedeni | Sayı |", "|---|---|---:|"]
+        for source, reasons in sorted(transitions.items()):
+            for reason, count in sorted(reasons.items()):
+                lines.append(f"| {source} | `{reason}` | {count} |")
     servers = u.get("mcp_servers", {})
     if servers:
         lines += ["", "## UTH üzerinden gözlenen MCP çağrıları",
@@ -198,6 +202,9 @@ def report(history, end, ollama=None):
             continue
         if pair[0] / pair[1] > prior[0] / prior[1]:
             candidates[key] = {"before": prior, "current": pair}
+            if kind == "errors":
+                candidates[key]["repeated"] = [r[agent]["repeated_tool_errors"]
+                                               for r in (weeks[row["start"]], row)]
     if decisions:
         lines += ["", "## Karar takibi"]
         for key, (date, d) in decisions.items():
@@ -215,14 +222,22 @@ def report(history, end, ollama=None):
                     text += " · Yeterli örnek içeren tam hafta bekleniyor."
             lines.append(text)
     lines += ["", "## İnceleme önerileri"]
-    try:
-        first = rank(candidates, ollama)
-    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
-        first = None
+    first = None
+    if candidates and codex:
+        try:
+            result = assess(candidates, codex)
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+            lines.append(f"{MODEL} değerlendirmesi alınamadı. Yerel ölçüm sırası kullanıldı.")
+        else:
+            first = result["first"]
+            lines += ["", f"### {MODEL} · {first}", ""]
+            lines.extend(f"- {label} · {result[key]}" for key, label in FIELDS.items())
+            lines.append("")
     if not candidates:
         lines.append("Yeni bir öneri için yeterli karşılaştırmalı sinyal yok.")
     else:
-        lines.append("Öncelik yerel Qwen ile seçildi." if first else "Yerel ölçüm sırası kullanıldı.")
+        if not codex:
+            lines.append("Yerel ölçüm sırası kullanıldı.")
         for key in sorted(candidates, key=lambda k: k != first)[:3]:
             lines.append(f"- **{key}** · {experiment(key, weeks[row['start']], row)}")
     lines += ["", "Görev dağılımı değişebilir. Araç hataları beklenen çıkış kodlarını da içerebilir. "
@@ -251,7 +266,7 @@ def run(args):
     if not any(w["end"] == str(end - WEEK) for w in cli("history")):
         cli("run", "--end", str(end - WEEK))
     cli("run", "--end", str(end))
-    text = report(cli("history"), str(end), args.ollama)
+    text = report(cli("history"), str(end), args.codex)
     files = [week_file]
     if not any(p.stem > str(end) for p in folder.glob("????-??-??.md")):
         files.append(folder / "latest.md")
@@ -273,7 +288,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--uth", default="uth")
     parser.add_argument("--home", type=Path, default=Path(os.environ.get("UTH_HOME", "~/.local/share/usethatharness")).expanduser())
-    parser.add_argument("--ollama", help="Path to Ollama with a local Qwen model")
+    parser.add_argument("--codex", help="Codex CLI for remote review of eligible aggregate pairs")
     parser.add_argument("--end", type=dt.date.fromisoformat)
     parser.add_argument("--scheduled", action="store_true")
     run(parser.parse_args())

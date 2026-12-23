@@ -2,7 +2,8 @@ use anyhow::{Result, ensure};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
-#[derive(Clone, Copy, clap::ValueEnum)]
+#[derive(Clone, Copy, clap::ValueEnum, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Domain {
     Coding,
     Study,
@@ -21,7 +22,8 @@ impl Domain {
     }
 }
 
-#[derive(Clone, Copy, clap::ValueEnum)]
+#[derive(Clone, Copy, clap::ValueEnum, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Evidence {
     Covered,
     Excluded,
@@ -31,7 +33,7 @@ pub enum Evidence {
     Optional,
 }
 
-#[derive(clap::Args)]
+#[derive(clap::Args, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Request {
     domain: Domain,
     /// Required and optional describe verified unmet needs.
@@ -52,25 +54,32 @@ pub struct Request {
 
 pub fn advise(db: &Connection, request: Request) -> Result<Value> {
     use Evidence::*;
-    let Request {
-        domain,
-        evidence,
-        blocking,
-        authorized_local,
-        no_time,
-        mid_task,
-    } = request;
     ensure!(
-        !blocking || matches!(evidence, Unknown),
+        !request.blocking || matches!(request.evidence, Unknown),
         "Use --blocking only with unknown"
     );
     let balance: i64 = db.query_row(
         "SELECT coalesce(sum(vote),0) FROM preferences
          WHERE domain=?1 AND day BETWEEN date('now','-27 days') AND date('now')
          AND EXISTS(SELECT 1 FROM tracking WHERE enabled=1)",
-        [domain.key()],
+        [request.domain.key()],
         |r| r.get(0),
     )?;
+    let result = evaluate(request, balance);
+    super::trace::record(db, request, balance, &result);
+    Ok(result)
+}
+
+pub(super) fn evaluate(request: Request, balance: i64) -> Value {
+    use Evidence::*;
+    let Request {
+        domain: _,
+        evidence,
+        blocking,
+        authorized_local,
+        no_time,
+        mid_task,
+    } = request;
     let (response, reason) = match evidence {
         Covered | Excluded | Proposal => ("silent", "no_applicable_gap"),
         Unknown if blocking => ("ask", "missing_decisive_fact"),
@@ -83,7 +92,7 @@ pub fn advise(db: &Connection, request: Request) -> Result<Value> {
         Optional if mid_task && balance < 2 => ("silent", "defer_until_boundary"),
         Optional => ("suggest", "optional_gap"),
     };
-    Ok(json!({"response":response,"reason":reason,"advisory_only":true}))
+    json!({"response":response,"reason":reason,"advisory_only":true})
 }
 
 pub fn record(db: &Connection, domain: Domain, signal: &str) -> Result<Value> {

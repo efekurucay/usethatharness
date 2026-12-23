@@ -14,20 +14,24 @@ case "${1:-install}" in
         rm -f "$plist"
         if [ -n "$bin" ]; then "$bin" --home "$root" review disable; fi
         exit 0 ;;
-    install) test -n "$bin" || exit 1 ;;
-    *) echo "Expected install or remove" >&2; exit 1 ;;
+    install|install-codex) test -n "$bin" || exit 1 ;;
+    *) echo "Expected install, install-codex or remove" >&2; exit 1 ;;
 esac
+codex_bin=""
+if [ "${1:-install}" = install-codex ]; then
+    codex_bin="$(command -v codex || true)"
+    case "$codex_bin" in /*) ;; *) echo "Install Codex on PATH first" >&2; exit 1;; esac
+fi
 "$bin" --home "$root" review enable
 mkdir -p "$HOME/Library/LaunchAgents"
 runner="$root/reviews/weekly_review.py"
 install -m 600 "$(dirname "$0")/weekly_review.py" "$runner"
-/usr/bin/python3 - "$label" "$runner" "$bin" "$root" "$plist" <<'PY'
-import os, plistlib, shutil, sys
-label, runner, binary, root, plist = sys.argv[1:]
+/usr/bin/python3 - "$label" "$runner" "$bin" "$root" "$plist" "$codex_bin" <<'PY'
+import os, plistlib, sys
+label, runner, binary, root, plist, codex = sys.argv[1:]
 args = ["/usr/bin/python3", "-I", runner, "--scheduled", "--uth", binary, "--home", root]
-ollama = shutil.which("ollama")
-if ollama:
-    args.extend(["--ollama", ollama])
+if codex:
+    args.extend(["--codex", codex])
 config = dict(Label=label, ProgramArguments=args, ProcessType="Background",
               RunAtLoad=True, StartCalendarInterval=dict(Weekday=0, Hour=20, Minute=0),
               EnvironmentVariables={k: os.environ[k] for k in ("CODEX_HOME", "CLAUDE_CONFIG_DIR") if os.environ.get(k)})

@@ -364,3 +364,50 @@ fn initiative_never_turns_a_preference_into_permission() {
         0
     );
 }
+
+#[test]
+fn trace_replays_original_inputs_and_excludes_disabled_periods() {
+    let home = Home::new();
+    let trace = |mode: &str| home.call(&["review", "trace", mode]);
+    let optional = ["review", "initiative", "coding", "optional", "--mid-task"];
+    assert!(!home.run(&["review", "trace", "on"]).status.success());
+    home.call(&["review", "enable"]);
+    home.call(&optional);
+    assert_eq!(trace("list")["events"], json!([]));
+    trace("on");
+    home.call(&optional);
+    home.call(&[
+        "review",
+        "initiative",
+        "coding",
+        "required",
+        "--authorized-local",
+        "--no-time",
+    ]);
+    let db = rusqlite::Connection::open(home.0.join(".uth/reviews/weekly.db")).unwrap();
+    db.execute_batch(
+        "INSERT INTO preferences VALUES('coding',date('now'),1),('coding',date('now','-1 day'),1);",
+    )
+    .unwrap();
+    assert_eq!(home.call(&optional)["response"], "suggest");
+    let events = trace("replay")["events"].clone();
+    assert_eq!(events[0]["current"]["response"], "suggest");
+    assert_eq!(events[1]["current"]["response"], "ask");
+    assert_eq!(events[2]["current"]["response"], "silent");
+    assert_eq!(events[2]["changed"], false);
+    db.execute("UPDATE decision_events SET response='ask' WHERE id=1", [])
+        .unwrap();
+    assert_eq!(trace("replay")["events"][2]["changed"], true);
+    db.execute("UPDATE decision_events SET day=date('now','-1 day')", [])
+        .unwrap();
+    let snap = home.call(&["review", "run"]);
+    assert_eq!(
+        snap["uth"]["transitions"]["initiative"]["required_step_does_not_fit"],
+        1
+    );
+    home.call(&["review", "disable"]);
+    home.call(&["review", "enable"]);
+    home.call(&optional);
+    assert_eq!(trace("list")["events"].as_array().unwrap().len(), 3);
+    assert_eq!(trace("list")["enabled"], false);
+}
