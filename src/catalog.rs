@@ -14,6 +14,8 @@ pub fn open(root: &Path) -> Result<Connection> {
     Ok(db)
 }
 
+pub const SHORTCUT_MARKER: &str = "<!-- uth:shortcut -->";
+
 fn scan(dir: &Path, rows: &mut Vec<(String, String, String)>) -> Result<()> {
     let mut paths = fs::read_dir(dir)?
         .map(|p| p.map(|e| e.path()))
@@ -32,6 +34,9 @@ fn scan(dir: &Path, rows: &mut Vec<(String, String, String)>) -> Result<()> {
             }
         } else if p.ends_with("SKILL.md") {
             let text = fs::read_to_string(&p)?;
+            if text.lines().any(|line| line == SHORTCUT_MARKER) {
+                continue;
+            }
             let mut lines = text.lines();
             if lines.next() != Some("---") {
                 continue;

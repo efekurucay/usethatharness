@@ -32,7 +32,7 @@ uth setup
 uth ui
 ```
 
-Use version 0.3.0 or later. Setup looks for `SKILL.md` files under `~/.agents/skills`, `~/.claude/skills` and `~/.codex/skills`, in that order. It adds missing skills and runs the same checks as `uth doctor`. Existing IDs keep their entries. Zero skills is normal on a new machine. Use `uth setup --skills DIR` to add your own trusted folder. Use `uth index` with **all** desired roots to rebuild the skill list after moving or editing skills.
+Use version 0.3.0 or later. Setup looks for `SKILL.md` files under `~/.agents/skills`, `~/.claude/skills` and `~/.codex/skills`, in that order. It also scans `$UTH_HOME/skills` after explicitly supplied directories. It adds missing skills and runs the same checks as `uth doctor`. Existing IDs keep their entries. Zero skills is normal on a new machine. Use `uth setup --skills DIR` to add your own trusted folder. Use `uth index` with **all** desired roots to rebuild the skill list after moving or editing skills.
 
 ### Connect your agents (optional)
 
@@ -41,6 +41,15 @@ uth setup --codex --claude
 ```
 
 Use either flag or both. Each flag appends the bundled [instructions](AGENT-INSTRUCTIONS.md) once to the corresponding user file, `~/.codex/AGENTS.md` or `~/.claude/CLAUDE.md`. Setup preserves existing text and skips files that already contain the UTH heading. These paths refer to your user profile even when you set `--home` or `UTH_HOME`. Restart the agent to load the instructions.
+
+### Keep manual shortcuts with central skill discovery
+
+For a trusted skill stored at `$UTH_HOME/skills/ui-spray/SKILL.md`, use `uth setup --shortcut ui-spray`. Substitute the folder and skill name you own. IDs use lowercase ASCII letters, digits and single hyphens. The catalog entry must point at that source. Include the central skills directory when rebuilding with `uth index`.
+
+- Codex exposes `$ui-spray` in the `/skills` picker. Claude Code exposes `/ui-spray`. Restart the clients to refresh their menus.
+- The generated files under `~/.agents/skills/ui-spray` and `~/.claude/skills/ui-spray` request explicit invocation only. They tell the agent to read `uth show ui-spray`. The host needs UTH on PATH and the same UTH home as setup.
+- Natural language discovery depends on the agent searching UTH. A manual shortcut does not install a prompt listener. Keep trigger terms in the central description.
+- Repeating setup preserves identical shortcuts and refuses conflicts. Remove only the generated folders to retire a shortcut. The central skill remains available through UTH.
 
 ### Add a project (optional)
 

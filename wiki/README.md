@@ -8,6 +8,8 @@ Borrow the question from DFA minimization. If two histories look equivalent, wha
 
 For example, an approved exception and a proposed exception can mention the same site. A request to apply the rule there distinguishes them. Keep approval, scope, default, rationale and invalidation conditions. If the exception is revoked, the default must still be recoverable. See the [decision experiments](../experiments/decision_context.md).
 
+[Manual shortcuts](../README.md#keep-manual-shortcuts-with-central-skill-discovery) separate native menu access from implicit discovery. The central skill owns the searchable description and body. Host shortcuts load it on demand and stay out of catalog scans to avoid self-reference. Check both an ordinary prompt and the explicit picker before treating a client as supported.
+
 ## Distribution boundary
 
 Keep [review tools](../README.md#downloads) optional. The release workflow packages an explicit list of scripts and offline tests and exercises them after extraction. Exclude agent settings, project hooks, personal activity and live model trials. A CLI installation alone must leave user hooks and scheduled tasks unchanged.

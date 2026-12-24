@@ -193,3 +193,64 @@ fn project_instructions_lead_to_searchable_decisions_in_a_fresh_home() {
         }));
     }
 }
+
+#[test]
+fn shortcut_is_explicit_and_never_indexes_itself() {
+    let home = Home::new("shortcut");
+    home.skill("catalog/skills", "ui-spray");
+    let source = home.0.join("catalog/skills/ui-spray/SKILL.md");
+    let args = ["setup", "--shortcut", "ui-spray"];
+    home.run(&args);
+    home.run(&args);
+    let codex = home.0.join(".agents/skills/ui-spray");
+    let claude = home.0.join(".claude/skills/ui-spray");
+    assert!(
+        fs::read_to_string(codex.join("agents/openai.yaml"))
+            .unwrap()
+            .contains("allow_implicit_invocation: false")
+    );
+    for dir in [&codex, &claude] {
+        let text = fs::read_to_string(dir.join("SKILL.md")).unwrap();
+        assert!(text.contains("uth show ui-spray"));
+        assert_eq!(
+            text.contains("disable-model-invocation: true"),
+            dir == &claude
+        );
+        assert!(!text.contains("Discover ui-spray"));
+    }
+    home.run(&[
+        "index",
+        ".agents/skills",
+        ".claude/skills",
+        "catalog/skills",
+    ]);
+    assert_eq!(
+        home.run(&["describe", "ui-spray"])["location"],
+        source.canonicalize().unwrap().to_str().unwrap()
+    );
+    fs::write(&source, "Central update").unwrap();
+    let output = home.cmd().args(["show", "ui-spray"]).output().unwrap();
+    assert_eq!(output.stdout, b"Central update");
+}
+
+#[test]
+fn shortcuts_preserve_existing_skills_and_reject_invalid_names() {
+    let home = Home::new("shortcut-conflict");
+    home.skill("catalog/skills", "sample");
+    home.skill(".claude/skills", "sample");
+    let original = home.0.join(".claude/skills/sample/SKILL.md");
+    let contents = fs::read(&original).unwrap();
+    for id in ["sample", "../escape", "missing", "test;echo", "--bad"] {
+        assert!(
+            !home
+                .cmd()
+                .args(["setup", "--shortcut", id])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    assert_eq!(fs::read(original).unwrap(), contents);
+    assert!(!home.0.join(".agents").exists());
+}
