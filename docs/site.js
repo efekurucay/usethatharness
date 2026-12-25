@@ -44,23 +44,25 @@ document.querySelectorAll('[data-task]').forEach(button => {
 })
 document.querySelector('[data-task]').click()
 
-const copy = $('.copy button')
-let reset
-copy.onclick = async () => {
-  try {
-    await navigator.clipboard.writeText($('.copy code').textContent)
-    copy.textContent = 'Copied!'
-  } catch {
-    const range = document.createRange()
-    range.selectNodeContents($('.copy code'))
-    getSelection().removeAllRanges()
-    getSelection().addRange(range)
-    copy.textContent = 'Selected'
+document.querySelectorAll('.copy').forEach(box => {
+  const copy = box.querySelector('button')
+  const code = box.querySelector('code')
+  let reset
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(code.textContent)
+      copy.textContent = 'Copied!'
+    } catch {
+      const range = document.createRange()
+      range.selectNodeContents(code)
+      getSelection().removeAllRanges()
+      getSelection().addRange(range)
+      copy.textContent = 'Selected'
+    }
+    clearTimeout(reset)
+    reset = setTimeout(() => copy.textContent = 'Copy',2000)
   }
-  clearTimeout(reset)
-  reset = setTimeout(() => copy.textContent = 'Copy',2000)
-}
-
+})
 
 const options = $('.download details')
 document.addEventListener('click', event => {
