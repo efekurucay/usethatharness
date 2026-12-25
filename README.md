@@ -500,3 +500,7 @@ Claude conditions used 35 public names and three candidates. GLM conditions used
 To rerun the live SQL sample deliberately, use `python3 experiments/sql_tasks.py --run`. This makes four Codex calls and requires a catalog with the reference IDs. Generated queries run against read-only synthetic SQLite data. Other scores in this table are observations from temporary fixtures, not replayed by the script.
 
 Design references: [MiniMax tool output budgeting](https://github.com/MiniMax-AI/minimax-code/blob/eccd4e06eef3dac11878fecdc33c034ef215b9f3/packages/agent-extension/src/tool-output-budget.ts), [Hindsight knowledge banks](https://github.com/hindsightai/hindsight/blob/fe2a6ddba4b05af7a0acced50cc207bcc97ec001/hindsight-docs/docs/developer/knowledge-banks.mdx) and [Ponytail's compact instructions](https://github.com/DietrichGebert/ponytail). The binary does not depend on these applications.
+
+## License
+
+[MIT](LICENSE). The website fonts keep their own [Manrope](docs/fonts/manrope-LICENSE.txt) and [IBM Plex Mono](docs/fonts/mono-LICENSE.txt) licenses.
