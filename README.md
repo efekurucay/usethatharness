@@ -11,7 +11,7 @@ Get a package and `SHA256SUMS` from the [latest release](https://github.com/efek
 | System | Package | Notes |
 |---|---|---|
 | macOS Apple silicon and Intel | `uth-macos-universal.tar.gz` | Ad hoc signed without Apple notarization. macOS may block downloads. |
-| macOS desktop | `uth-desktop-macos-arm64.zip` (Apple silicon) or `uth-desktop-macos-x64.zip` (Intel) | [App and CLI](#optional-desktop-workspace), ad hoc signed without Apple notarization. |
+| macOS desktop | `uth-desktop-macos-arm64.zip` (Apple silicon only) | [App and CLI](#optional-desktop-workspace), ad hoc signed without Apple notarization. |
 | Windows desktop | `uth-desktop-windows-x64.zip` or `uth-desktop-windows-arm64.zip` | [App and CLI](#optional-desktop-workspace), unsigned. |
 | Windows x64 or ARM64 | `uth-windows-x64.zip` or `uth-windows-arm64.zip` | Unsigned. Extract `uth.exe`. |
 | Linux x64 or ARM64 | `uth-linux-x64.tar.gz` or `uth-linux-arm64.tar.gz` | Built on Ubuntu 24.04 with glibc, OpenSSL 3 and D-Bus. |
