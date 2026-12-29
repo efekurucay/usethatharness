@@ -11,6 +11,8 @@ Get a package and `SHA256SUMS` from the [latest release](https://github.com/efek
 | System | Package | Notes |
 |---|---|---|
 | macOS Apple silicon and Intel | `uth-macos-universal.tar.gz` | Ad hoc signed without Apple notarization. macOS may block downloads. |
+| macOS desktop | `uth-desktop-macos-arm64.zip` (Apple silicon) or `uth-desktop-macos-x64.zip` (Intel) | [App and CLI](#optional-desktop-workspace), ad hoc signed without Apple notarization. |
+| Windows desktop | `uth-desktop-windows-x64.zip` or `uth-desktop-windows-arm64.zip` | [App and CLI](#optional-desktop-workspace), unsigned. |
 | Windows x64 or ARM64 | `uth-windows-x64.zip` or `uth-windows-arm64.zip` | Unsigned. Extract `uth.exe`. |
 | Linux x64 or ARM64 | `uth-linux-x64.tar.gz` or `uth-linux-arm64.tar.gz` | Built on Ubuntu 24.04 with glibc, OpenSSL 3 and D-Bus. |
 
@@ -102,6 +104,293 @@ ln -sf uth "$HOME/.local/bin/usethatharness"
 ```
 
 Doctor checks SQLite, catalog file paths and registered MCP executable paths. Inspect the JSON ok flag. It does not start servers or validate credentials.
+
+## Project workspaces
+
+From a Git checkout, run `uth workspace open` to create a detached shell, then `uth workspace attach shell` in an interactive terminal. Detach with Ctrl-b then d. Terminal commands require tmux on Unix. Each canonical project root gets a private tmux namespace. This separates terminal targets, not filesystem permissions, ports, credentials or application data.
+
+To set up a project, work from the intended package directory. Preview a manifest without running scripts, check the proposed actions against project documentation and inspect script bodies including lifecycle hooks. Create the file only if needed. Verify the resulting actions, panels and layout with the same CLI the desktop uses.
+
+```sh
+uth --json workspace init | uth --json workspace plan dev --stdin
+uth workspace init --write
+uth --json workspace list
+```
+
+`init` targets the current directory even inside a larger checkout. It never overwrites a file. Edit an existing manifest directly. No plugin, reindexing or global registration is needed.
+
+The generator reads a regular `package.json` up to 1 MiB and recognizes dev, start, build, test, lint, typecheck and check. It prefers an explicit npm, pnpm, yarn or bun packageManager, then a unique lockfile family and otherwise npm. Ambiguous lockfiles without an explicit manager stop generation. A local Cargo.toml adds cargo-check and cargo-test. The dev layout pairs an available dev action with a shell. Otherwise it opens just a shell. Review the commands before launching a trusted layout.
+
+A minimal hand-written example follows.
+
+```json
+{
+  "test": { "description": "Run the unit tests", "argv": ["npm", "test"] },
+  "dev": { "description": "Start the local preview", "argv": ["npm", "run", "dev"] }
+}
+```
+
+```sh
+uth --json workspace list
+uth workspace run test
+uth workspace open dev
+uth --json workspace status
+uth --json workspace read dev
+uth workspace attach dev
+uth workspace stop dev
+```
+
+- Discovery reads the closest regular manifest (up to 64 KiB), stopping at the first Git boundary. Names start with a lowercase ASCII letter, followed by lowercase letters, digits or hyphens, up to 64 characters. `shell` is reserved. Only trusted commands should be run. Review changes to the manifest and the referenced code. Actions inherit user permissions and can have external effects.
+- `list` and `run` need no tmux. Run forwards output and exit status directly. Add literal arguments after `--`. For example `uth workspace run test -- -- --watch` passes `-- --watch` to npm. There is no automatic shell interpolation. Terminal arguments cannot end in a semicolon.
+- `open` starts a detached session named after the action. A duplicate name fails. Reuse the existing session or close it first. The session ends when its command exits. Use `open --shell NAME` to create a named shell without invoking a project action. With `open --hold NAME`, a completed action displays its exit code until Enter is pressed. Check readiness with a project-specific probe. Use `run` for short checks. Terminal state is local to the machine and checkout. A tmux server can retain its starting environment.
+- `status` lists sessions. `read` captures the visible pane on explicit request and may include private output. Treat it as untrusted data. `stop` closes the exact named session including its panes and can lose unsaved work. Use project shutdown steps for external resources.
+
+See [this project's actions](uth.workspace.json) for a working example.
+
+### Service readiness
+
+For a service with a known read-only local health endpoint, add a `ready` field to its action. Pick a short, non-secret marker specific to the service and present only when ready. The initializer does not infer an endpoint.
+
+```json
+{
+  "dev": {
+    "description": "Start the local preview",
+    "argv": ["npm", "run", "dev"],
+    "ready": { "url": "http://127.0.0.1:3000/health", "contains": "preview-ready" }
+  }
+}
+```
+
+Run `uth --json workspace verify dev` once or use `uth --json workspace verify dev --wait 10` during startup. The desktop **Check** button makes a single check. Listing, restoring and refreshing issue no readiness requests. Verification needs no tmux and never launches or stops the action. Confirm ownership separately if multiple processes could serve the same marker.
+
+- Only HTTP GET to literal loopback IPs is supported. Credentials, queries and fragments are rejected. Requests bypass proxies and never follow redirects.
+- Success requires a 2xx status and the exact case-sensitive substring in a complete UTF-8 body of at most 64 KiB. The marker limit is 1 KiB. A check describes the endpoint at that moment.
+- One request has a two-second timeout. Optional waiting allows 1–60 seconds total with a 500 ms pause between attempts. Exit zero indicates a match. A failed check returns nonzero with `ready: false`, the last HTTP status if available, a reason and attempt count. The response body is never printed. A missing or invalid definition for a single action is a configuration error.
+
+#### Check a layout
+
+Use `uth --json workspace verify --layout dev --wait 10` after starting a trusted set of services. This reads the named manifest layout, independently of the open window. It starts no commands. Desktop **Layout checks** offers a single round for layouts with at least one configured probe.
+
+- Each round requests every configured action endpoint in parallel, with at most eight panes and one shared time budget. Every action must match in the same round. Retries check all of them again.
+- The JSON result includes `layout`, `ready`, ordered `checks` and `unchecked` action names. A failed round still returns results for the other services. A shell has no action and is skipped.
+- An action without a probe prevents success. Configured probes still run once. No retries occur for incomplete configurations. A shell-only layout also exits nonzero. Use individual checks when a layout includes one-off commands and inspect their exit status separately.
+
+### Project branding
+
+Set `$app` in `uth.workspace.json` to label the Electron workspace. Reopen the window after editing it. Omitting the entire entry keeps the UTH header and project-based window title.
+
+```json
+{
+  "$app": { "title": "My project", "icon": "assets/logo.png" }
+}
+```
+
+Use a nonempty title. The optional icon is a project-relative PNG (up to 1 MiB and 1024 × 1024 pixels). Parent traversal and links outside the checkout are rejected. The title is plain text. The logo appears in the rail and as the Windows window icon or macOS Dock icon. Use a square image. The installed executable and its publisher identity stay unchanged.
+
+### Actions that ask first
+
+An action can ask for values before it runs. Each `{name}` in `argv` stands for one answer.
+
+```json
+"new-ticket": {
+  "description": "New ticket",
+  "argv": ["mytool", "new", "{ticket}", "--repos", "{repos}"],
+  "inputs": [
+    { "name": "ticket", "title": "Ticket", "placeholder": "TV-1234" },
+    { "name": "repos", "title": "Repositories", "options": ["api", "web"], "many": true }
+  ]
+}
+```
+
+Electron shows a form. In a terminal use `uth workspace run new-ticket --input ticket=TV-1 --input repos=api,web`. Every input is required. An answer stays inside its argument, no shell reads it, and it cannot start with a hyphen. With `options` only those are taken, and `many` joins several with commas. Use these actions interactively. Startup layouts cannot prompt for answers and the Rust preview has no form. Keep secrets out of arguments.
+
+Set `"add": "new-ticket"` in a project view to show that action as a button below its rows. Open views load again when a terminal ends. With tmux, press Enter to close the terminal after the action finishes, or use Refresh while inspecting its output.
+
+### Project views
+
+In a trusted checkout, add a dynamic list to the Electron rail with `$views`. Opening the section runs its argv in the project root. The optional `refresh` is a positive interval in seconds after completion while expanded. Omit it for manual refresh.
+
+```json
+{
+  "claude": { "description": "Open Claude Code", "argv": ["claude"] },
+  "$views": {
+    "tickets": { "title": "Tickets", "argv": ["mytool", "tickets", "--json"], "refresh": 30 }
+  }
+}
+```
+
+The command has five seconds to print one JSON object up to 256 KiB. The renderer displays strings as text. Each row needs a unique stable ID and title. All other row fields are optional.
+
+```json
+{ "rows": [{
+  "id": "TV-1", "title": "Improve search", "detail": "3 repositories, 2 changed",
+  "state": "working", "cwd": ".worktrees/TV-1",
+  "actions": [{ "title": "Open Claude", "run": "claude" }]
+}] }
+```
+
+Inspect with `uth workspace view tickets`. UTH adds a stable `session` name per (view, row ID, action). Launch with `uth workspace run claude --view tickets --row TV-1` or use `open` for tmux. Launch rechecks the row and named manifest action. A supplied row cwd overrides the action cwd and must resolve inside the project.
+
+The desktop keeps `list.terminals` as names. Optional `list.sessions` entries carry `{name,state,message?,view?,rowId?,run?,code?}`. Live events add `type: "session"`. A `sessions` event asks the window to refresh the live names. Hosted sessions carry a null code while running and an exit code when finished. States are working, blocked, done, error, idle and unknown. A later event wins over an outstanding list request. The rail highlights blocked sessions and unseen completions or errors in the current window. The host receives `select(name, mode, cols, rows, context?)` with `{view,rowId,run,cwd}` on row launch. Use the CLI to resolve the action and directory.
+
+### Project panels
+
+Agents can group actions in the desktop sidebar by editing `uth.workspace.json` in the target checkout. Inspect the project's scripts and verification commands first. Reference their action names in display order. For example, this checkout includes the following field alongside its actions.
+
+```json
+{
+  "$panels": [
+    { "title": "Verification", "actions": ["test-workspace", "check"] }
+  ]
+}
+```
+
+Validate with `uth --json workspace list`. Each panel needs a nonempty title and at least one existing action. An action belongs to at most one panel. Unassigned actions stay under Actions. Refresh the sidebar to load edits. No host rebuild is needed.
+
+Select an idle action to run it, or an open one to view its terminal. Open indicates a session, not service readiness. For direct PTYs, select the exit code to inspect retained output or the action name to rerun it. In tmux, held actions display the exit code inside their terminal. Expanding a panel never starts a process.
+
+### Preview a layout without running it
+
+Use `uth --json workspace plan dev` to inspect the active manifest. Pipe a complete candidate manifest into `uth --json workspace plan dev --stdin` from its intended directory to review a draft without replacing the file. Both validate the entire manifest (64 KiB maximum) and report just the requested layout in launch order. Each pane shows its placement, working directory and either a shell name or the action with its literal arguments and any readiness probe.
+
+For example, a single project can start two packages side by side.
+
+```json
+{
+  "$layouts": {
+    "dev": [
+      { "place": "tab", "action": "api" },
+      { "place": "right", "action": "web" }
+    ]
+  },
+  "api": { "description": "Start API", "cwd": "services/api", "argv": ["npm", "run", "dev"] },
+  "web": { "description": "Start frontend", "cwd": "apps/web", "argv": ["npm", "run", "dev"] }
+}
+```
+
+Each action defaults to the manifest directory (`.`). An explicit `cwd` must resolve to an existing directory inside that root. Use relative paths without parent components. Shell panes start at the root. The default plan describes fresh starts and needs no tmux. Neither preview runs project commands, checks executable availability or probes endpoints.
+
+For a tmux-backed window, run `uth --json workspace plan dev --persistent` before launching. This also works with `--stdin` in the intended project directory. One read of the project’s session names determines the predicted operation for each pane.
+
+- `{"place":"tab","attach":"api"}` means the exact session exists. Its current command and working directory are unknown. Opening it will not rerun the configured action.
+- A pane with `action` or `shell` describes a fresh launch. An existing session named `api-test` does not match `api`.
+
+Use the original manifest for edits. The expanded plan is output only. The preview reserves no names and a session can change before launch. Check service readiness separately. Direct PTYs use the default plan even when tmux sessions exist.
+
+### Project layouts
+
+Define a named sequence of 1–8 panes in `uth.workspace.json`. This checkout pairs its existing test action with an interactive shell.
+
+```json
+{
+  "$layouts": {
+    "dev": [
+      { "place": "tab", "action": "test-workspace" },
+      { "place": "right", "shell": "work" }
+    ]
+  },
+  "test-workspace": {
+    "description": "Run workspace tests.",
+    "argv": ["cargo", "test", "--locked", "--test", "cli", "workspace_"]
+  }
+}
+```
+
+Inspect with `uth --json workspace plan dev`. After reviewing the actions, select a layout with `uth workspace desktop --layout dev` or `uth workspace desktop --native --layout dev`. Both accept an optional `--url`. Choose either a layout or `--session`. Opening the desktop without a layout never runs the plan.
+
+Start with a tab. Each subsequent step opens a tab or splits the most recent pane to the right or down. Give each pane a unique name using exactly one existing action or a shell name distinct from all actions. The CLI validates the whole manifest before launch. Existing matching tmux sessions are attached by name, so check their state. Direct PTYs start fresh. Steps specify launch order only. Check service readiness separately. If a pane fails to open, earlier panes stay open and remaining steps are skipped.
+
+### Save and restore a workspace
+
+Choose **Save layout** in the sidebar to replace the local snapshot for this checkout. Restore it in either host with `uth workspace desktop --restore` or `uth workspace desktop --native --restore`. Ordinary startup leaves snapshots alone. Choose only one of `--restore`, `--session` and `--layout`.
+
+Snapshots contain 1–8 uniquely named panes, split directions and percentages, the active pane and browser width (zero hides it). They omit commands, terminal text and browser addresses. Pass `--url` to open a preview explicitly. Live tmux sessions reattach by name. Missing sessions and direct PTYs open fresh shells. A missing action gets a free shell name so its action remains available. Use an explicit trusted layout to start project commands.
+
+Agents can inspect with `uth --json workspace snapshot` and save with `uth workspace snapshot --save '<json>'`. For example, this arrangement focuses the lower pane. Each split targets an earlier pane by zero-based index. The ratio is the percentage kept by that target, from 12 to 88.
+
+```json
+{"panes":[{"name":"work","place":"tab"},{"name":"logs","place":"down","target":0,"ratio":65}],"focus":1,"browser":0}
+```
+
+### Optional desktop workspace
+
+On macOS, extract the desktop ZIP for your CPU with Archive Utility or `ditto -x -k ARCHIVE DESTINATION`. Keep `UTH Workspace.app` and the relative `uth` link together. Add that folder to PATH or link the CLI inside the app (`UTH Workspace.app/Contents/MacOS/uth`) into a directory on PATH. Check `command -v uth` if you have multiple installations.
+
+Install tmux (`brew install tmux`) to keep sessions running after the window closes. Open the app in Finder to choose a trusted project or run `uth workspace desktop` inside the project. Without tmux, run `UTH_DIRECT_PTY=1 uth workspace desktop` for window-local terminals. The package includes the CLI, Electron and native PTY binaries. The desktop needs no separate Node.js installation. Commands in a project still need their own runtimes.
+
+To run the macOS desktop from source instead, use tmux and Node.js 22 in a trusted UTH checkout with the matching CLI installed. The launcher runs this checkout directly. Inspect the target before linking it beside your CLI.
+
+```sh
+npm --prefix desktop ci
+(cd desktop && node_modules/.bin/install-electron)
+npm --prefix desktop test
+ln -s "$PWD/desktop/launch.cjs" "$(dirname "$(command -v uth)")/uth-desktop"
+```
+
+On Windows 11, extract `uth-desktop-windows-x64.zip` or `uth-desktop-windows-arm64.zip` and put its folder on PATH. It has `uth.exe` and the desktop beside it and needs no Node.js. Terminals run in a host process of their own and go on after the window is closed. That host ends five minutes after its last terminal and window. The files are unsigned.
+
+To run the desktop from source instead, with standalone Node.js 24 and the matching `uth.exe` on PATH, use PowerShell from the trusted UTH checkout. The junction points to the desktop source and its installed dependencies.
+
+```powershell
+npm --prefix desktop ci
+node desktop/node_modules/electron/install.js
+npm --prefix desktop test
+$bin = Split-Path (Get-Command uth.exe).Source
+New-Item -ItemType Junction -Path (Join-Path $bin uth-desktop) -Target (Resolve-Path desktop).Path
+```
+
+Run `uth workspace desktop` from a project. Inspect the command by hovering over a project action. Clicking opens it in a tab or focuses its running pane. Supply additional arguments through the CLI.
+
+| Terminal action | macOS | Windows |
+| --- | --- | --- |
+| Command palette | Cmd Shift P | Ctrl Shift P |
+| Toggle sidebar | Cmd B | Ctrl Alt B |
+| Focus address bar from the shell | Cmd L | Ctrl Alt L |
+| Return from address bar to terminal | Esc | Esc |
+| New tab | Cmd T | Ctrl Alt T |
+| Split right / down | Cmd D / Cmd Shift D | Ctrl Alt D / Ctrl Alt Shift D |
+| Previous / next pane | Cmd [ / ] | Ctrl Alt [ / ] |
+| Previous / next tab | Cmd Shift [ / ] | Ctrl Alt Shift [ / ] |
+| Zoom / restore pane | Cmd Shift Enter | Ctrl Alt Shift Enter |
+| Close focused pane | Cmd W | Ctrl Alt W |
+
+Open **Commands** inside the workspace shell and type to filter. Use the arrow keys and Enter to select, or Escape to cancel. Session focuses an existing terminal, Run starts a project action and Check probes readiness. Open project in new window uses the system folder picker and starts the same host in the chosen trusted project without requesting a layout. The original window stays open.
+
+The sidebar folds below 1050 pixels until you toggle it manually. Your choice lasts for the window. Double-click the browser divider to reset its width. Closing the browser unloads the page.
+
+Drag an internal divider to resize its pair, or double-click to equalize it. In tmux mode each split attaches to a separate project session. Closing a pane or window in this mode detaches. Use the sidebar stop button to end a session with confirmation. Use `--session` for a single live session or `--restore` for the saved split layout.
+
+Windows Electron keeps PowerShell and project processes in a separate ConPTY host. Closing the window detaches. Reopen the project to attach again. Stop ends the session after confirmation. The Windows archive bundles Node. A source checkout needs a standalone Node executable on PATH. Keep `host/`, `client/`, `term.js`, `package-lock.json` and runtime dependencies accessible as files for versioned host copies. The CLI's detached commands require tmux.
+
+Set `UTH_DIRECT_PTY=1` to use window-local terminals on either platform. Closing live terminals in this mode requires confirmation and ends their processes. Project actions use `uth workspace run`. Use executables available on the target OS in the manifest. Run `npm --prefix desktop run test:host` with Node.js 24 on Windows for the host suite.
+
+On macOS with tmux, agents can start a service with `uth workspace open dev`, check readiness, then launch `uth workspace desktop --session dev --url http://127.0.0.1:3000` with the actual session and address. A successful launcher exit acknowledges the request only. Keep sensitive addresses out of command lines. Use **Find local URL** to fill the first visible loopback address, then review it and press Enter. Only open trusted pages. The browser accepts HTTPS and loopback HTTP and can access local services.
+
+Drag the separator or use its arrow keys. Closing the browser discards the page and gives the terminal its space. The in-memory browser profile is shared across previews until the app exits. See [desktop measurements](experiments/ghostty.md#desktop-smoke-test).
+
+### Rust desktop preview
+
+`uth workspace desktop --native` runs the optional Rust host. It shares the xterm.js terminal renderer and split layout with Electron. It uses a system WebView for the UI, a separate on-demand WebView for browsing, and direct PTYs on both platforms. Window-local sessions end on close. On macOS with tmux, choose `uth workspace desktop --native --persistent` to keep terminals after detach. Combine it with `--layout NAME` or `--restore`. To attach to an existing session, `uth workspace desktop --native --session NAME` selects tmux automatically. The Stop button ends that session for all clients after confirmation. Windows keeps the window-local mode. The optional `--url` accepts HTTPS or loopback HTTP.
+
+Build from the checkout with a matching UTH CLI installed. The desktop assets are embedded, so rebuild after changing them. On macOS with Xcode command-line tools:
+
+```sh
+npm --prefix desktop ci --ignore-scripts
+cargo build --locked --release --manifest-path desktop/native/Cargo.toml
+install -m 755 desktop/native/target/release/uth-native "$(dirname "$(command -v uth)")/uth-native"
+uth workspace desktop --native
+```
+
+On Windows with Rust MSVC, Visual Studio C++ build tools and WebView2, use PowerShell:
+
+```powershell
+npm --prefix desktop ci --ignore-scripts
+cargo build --locked --release --manifest-path desktop/native/Cargo.toml
+Copy-Item desktop/native/target/release/uth-native.exe (Split-Path (Get-Command uth.exe).Source)
+uth workspace desktop --native
+```
+
+If the desktop dependencies are already installed, skip npm ci. Node.js is needed to install assets and run the [smoke fixture](desktop/native/smoke.cjs). The compiled Rust host does not start Electron or require Node.js for its own UI.
 
 ## Vault
 

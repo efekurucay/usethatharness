@@ -4,7 +4,7 @@ on:
   push:
     tags: ['v*']
     branches: [main]
-    paths: ['gateway/**', 'src/**', 'tests/**', 'skills/**', 'scripts/**', 'experiments/initiative_action.py', 'experiments/weekly_replay.py', '.codex/hooks.json', '.claude/settings.json', 'AGENT-INSTRUCTIONS.md', 'Cargo.*', '.github/workflows/release.yml']
+    paths: ['gateway/**', 'src/**', 'tests/**', 'skills/**', 'scripts/**', 'experiments/initiative_action.py', 'experiments/weekly_replay.py', '.codex/hooks.json', '.claude/settings.json', 'AGENT-INSTRUCTIONS.md', 'desktop/**', 'Cargo.*', '.github/workflows/release.yml']
 
 permissions:
   contents: read
@@ -72,6 +72,11 @@ jobs:
           else
             cargo test --locked --release -- --include-ignored
           fi
+      # The Windows desktop package carries this Node.js.
+      - if: runner.os == 'Windows'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Smoke test and package
         run: |
           mkdir packages
@@ -91,9 +96,20 @@ jobs:
             )
           fi
           case "$RUNNER_OS" in
-            Windows) pwsh -NoProfile -Command "Compress-Archive -Path target/release/uth.exe -DestinationPath packages/uth-${{ matrix.platform }}.zip" ;;
+            Windows)
+              pwsh -NoProfile -Command "Compress-Archive -Path target/release/uth.exe -DestinationPath packages/uth-${{ matrix.platform }}.zip"
+              (cd desktop && npm ci && node node_modules/electron/install.js && node package.cjs ../target/desktop ../target/release/uth.exe)
+              pwsh -NoProfile -Command "Compress-Archive -Path target/desktop/* -DestinationPath packages/uth-desktop-${{ matrix.platform }}.zip"
+              ;;
             Linux) tar -czf packages/uth-${{ matrix.platform }}.tar.gz -C target/release uth ;;
-            macOS) cp target/release/uth packages/uth-${{ matrix.platform }} ;;
+            macOS)
+              cp target/release/uth packages/uth-${{ matrix.platform }}
+              command -v tmux >/dev/null || brew install tmux
+              (cd desktop && npm ci && node node_modules/electron/install.js && node package.cjs ../target/desktop ../target/release/uth)
+              archive="packages/uth-desktop-${{ matrix.platform }}.zip"
+              ditto -c -k --norsrc target/desktop "$archive"
+              python3 desktop/test/macos-package.py "$archive"
+              ;;
           esac
       - uses: actions/upload-artifact@v4
         with:
@@ -126,4 +142,4 @@ jobs:
           test "v$(./uth --version | awk '{print $2}')" = "$GITHUB_REF_NAME"
           COPYFILE_DISABLE=1 tar -czf uth-macos-universal.tar.gz uth
           shasum -a 256 *.tar.gz *.zip > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Use That Harness $GITHUB_REF_NAME" --generate-notes --notes "Optional uth-review-tools.tar.gz contains the Python review tools. Extract the binary archive for your platform and put uth or uth.exe on PATH. Verify the download with SHA256SUMS. Windows binaries are unsigned. The universal macOS binary is ad hoc signed without Apple notarization. Linux packages target Ubuntu 24.04 with OpenSSL 3 and D-Bus." *.tar.gz *.zip SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Use That Harness $GITHUB_REF_NAME" --generate-notes --notes "Optional uth-review-tools.tar.gz contains the Python review tools. Extract the binary archive for your platform and put uth or uth.exe on PATH. Verify the download with SHA256SUMS. Windows binaries are unsigned. macOS binaries and desktop apps are ad hoc signed without Apple notarization. Extract the desktop ZIP for your architecture. macOS persistent terminals require tmux. No separate Node.js installation is needed for the desktop. Linux packages target Ubuntu 24.04 with OpenSSL 3 and D-Bus." *.tar.gz *.zip SHA256SUMS

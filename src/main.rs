@@ -9,6 +9,7 @@ mod review;
 mod session;
 mod setup;
 mod vault;
+mod workspace;
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use rusqlite::Connection;
@@ -38,6 +39,9 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Action {
+    /// Discover project actions and manage checkout-local terminals.
+    #[command(subcommand)]
+    Workspace(workspace::Action),
     /// Local weekly coding activity, feedback and discovery counters.
     #[command(subcommand)]
     Review(review::Action),
@@ -249,6 +253,19 @@ fn main() -> Result<()> {
     if let Action::Vault(args) = a.action {
         return vault::handle(&root, args);
     }
+    if let Action::Workspace(action) = a.action {
+        let verifying = matches!(action, workspace::Action::Verify { .. });
+        let result = workspace::handle(action, &root)?;
+        if a.json {
+            println!("{result}");
+        } else {
+            println!("{result:#}");
+        }
+        if verifying && result["ready"] != true {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     output::expire(&root)?;
     if let Action::Output(action) = a.action {
         return output::handle(&root, action, a.json, a.full);
@@ -438,7 +455,7 @@ fn main() -> Result<()> {
             }
             std::process::exit(child.wait()?.code().unwrap_or(1))
         }
-        Action::Vault(_) | Action::Review(_) => unreachable!(),
+        Action::Workspace(_) | Action::Vault(_) | Action::Review(_) => unreachable!(),
         Action::Ui => return ui(&db),
         Action::Output(_) | Action::Memory(_) | Action::Serve(_) => unreachable!(),
     };

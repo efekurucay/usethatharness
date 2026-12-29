@@ -1,0 +1,20 @@
+const { contextBridge, ipcRenderer: ipc } = require('electron');
+contextBridge.exposeInMainWorld('workspace', {
+  project: () => ipc.invoke('project'),
+  remove: (id) => ipc.invoke('remove', id),
+  verify: (name, layout) => ipc.invoke('verify', name, layout),
+  view: (name) => ipc.invoke('view', name),
+  save: (plan) => ipc.invoke('save', plan),
+  list: () => ipc.invoke('list'),
+  select: (name, mode, cols, rows, context, inputs) =>
+    ipc.invoke('select', name, mode, cols, rows, context, inputs),
+  stop: (name) => ipc.invoke('stop', name),
+  input: (id, text) => ipc.send('input', id, text),
+  fit: (id, cols, rows) => ipc.send('fit', id, cols, rows),
+  ack: (id, mark) => ipc.send('ack', id, mark),
+  look: (id) => ipc.send('look', id),
+  link: (url) => ipc.send('link', url),
+  browser: (action, url) => ipc.invoke('browser', action, url),
+  layout: (rect) => ipc.send('layout', rect),
+  listen: (callback) => ipc.on('workspace-event', (_, message) => callback(message)),
+});

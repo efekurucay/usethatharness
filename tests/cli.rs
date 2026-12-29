@@ -1936,3 +1936,799 @@ fn balanced_excerpt_centers_on_the_phrase_that_selected_the_passage() {
             .contains("Evidence is pending")
     );
 }
+
+#[test]
+fn workspace_resolves_local_actions_without_running_on_discovery() {
+    let c = Case::new("workspace");
+    let root = c.0.canonicalize().unwrap();
+    let sub = root.join("nested");
+    fs::create_dir(&sub).unwrap();
+    let file = root.join("uth.workspace.json");
+    fs::write(&file, r#"{"inspect":{"description":"inspect arguments","argv":["node","-e","require('fs').writeFileSync('ran', JSON.stringify(process.argv.slice(1)))","--"]}}"#).unwrap();
+    let list = c
+        .cmd()
+        .current_dir(&sub)
+        .args(["workspace", "list"])
+        .output()
+        .unwrap();
+    assert!(list.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&list.stdout).unwrap()["root"],
+        root.to_str().unwrap().trim_start_matches(r"\\?\")
+    );
+    assert!(!root.join("ran").exists());
+    let arg = "a b; $(echo surprise)";
+    assert!(
+        c.cmd()
+            .current_dir(&sub)
+            .args(["workspace", "run", "inspect", "--", arg])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("ran")).unwrap(),
+        serde_json::to_string(&[arg]).unwrap()
+    );
+    fs::create_dir(sub.join(".git")).unwrap();
+    assert!(
+        !c.cmd()
+            .current_dir(&sub)
+            .args(["workspace", "list"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fs::write(&file, r#"{"bad":{"description":"bad","argv":[]}}"#).unwrap();
+    assert!(
+        !c.cmd()
+            .args(["workspace", "list"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_terminals_are_checkout_local_and_exact() {
+    if Command::new("tmux").arg("-V").output().is_err() {
+        return;
+    }
+    let a = Case::new("terminal-a");
+    fs::create_dir(a.0.join("worker dir")).unwrap();
+    let conflict = a
+        .cmd()
+        .args([
+            "workspace",
+            "desktop",
+            "--native",
+            "--session",
+            "watch",
+            "--restore",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(conflict.status.code(), Some(2));
+    let b = Case::new("terminal-b");
+    fs::write(
+        a.0.join("uth.workspace.json"),
+        r#"{"watch":{"description":"watch","cwd":"worker dir","argv":["/bin/sh","-c","touch started && echo READY; sleep 12"]}}"#,
+    )
+    .unwrap();
+    fs::create_dir(b.0.join(".git")).unwrap();
+    assert!(
+        !a.cmd()
+            .args(["workspace", "open", "--shell", "panel", "--", "extra"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    a.call(&["workspace", "open", "--shell", "panel"]);
+    let sessions = a.call(&["workspace", "status"]);
+    a.call(&["workspace", "stop", "panel"]);
+    assert_eq!(sessions["terminals"], serde_json::json!(["panel"]));
+    a.call(&["workspace", "open", "watch"]);
+    let duplicate = a
+        .cmd()
+        .args(["workspace", "open", "watch"])
+        .output()
+        .unwrap();
+    let partial = a.cmd().args(["workspace", "stop", "wat"]).output().unwrap();
+    let other = b.call(&["workspace", "status"]);
+    let mut output = String::new();
+    for _ in 0..30 {
+        output = a.call(&["workspace", "read", "watch"])["screen"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        if output.contains("READY") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    a.call(&["workspace", "stop", "watch"]);
+    assert!(a.0.join("worker dir/started").exists());
+    assert!(!duplicate.status.success() && !partial.status.success());
+    assert_eq!(other["terminals"], serde_json::json!([]));
+    assert!(output.contains("READY"));
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_plan_uses_one_exact_session_snapshot_only_when_requested() {
+    use std::os::unix::fs::PermissionsExt;
+    let c = Case::new("workspace-plan-sessions");
+    let manifest = serde_json::json!({
+        "api": {"description":"start API","argv":["touch","ran"]},
+        "web": {"description":"start web","argv":["touch","ran"]},
+        "$layouts":{"dev":[{"place":"tab","action":"api"},{"place":"right","action":"web"},
+            {"place":"down","shell":"logs"},{"place":"tab","shell":"work"}]}
+    });
+    fs::write(c.0.join("uth.workspace.json"), manifest.to_string()).unwrap();
+    let tmux = c.0.join("tmux");
+    fs::write(
+        &tmux,
+        r#"#!/bin/sh
+echo "$*" >> calls
+case "$*" in
+  *"list-sessions -F #{session_name}") printf 'api\nweb-extra\nlogs\nother\n' ;;
+  *) exit 1 ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&tmux, fs::Permissions::from_mode(0o755)).unwrap();
+    let preview = |args: &[&str]| {
+        c.cmd()
+            .env("PATH", &c.0)
+            .args(["workspace", "plan"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let calls = c.0.join("calls");
+    let plain = preview(&["dev"]);
+    assert!(plain.status.success());
+    assert!(String::from_utf8_lossy(&plain.stdout).contains("start API"));
+    let missing = preview(&["missing", "--persistent"]);
+    assert!(!missing.status.success());
+    assert!(!calls.exists());
+    let live = preview(&["dev", "--persistent"]);
+    assert!(
+        live.status.success(),
+        "{}",
+        String::from_utf8_lossy(&live.stderr)
+    );
+    let plan: Value = serde_json::from_slice(&live.stdout).unwrap();
+    assert_eq!(
+        plan["panes"],
+        serde_json::json!([
+            {"place":"tab","attach":"api"},
+            {"place":"right","action":"web","cwd":".","argv":["touch","ran"],"description":"start web"},
+            {"place":"down","attach":"logs"},
+            {"place":"tab","shell":"work","cwd":"."}
+        ])
+    );
+    assert_eq!(fs::read_to_string(calls).unwrap().lines().count(), 1);
+    assert!(!c.0.join("ran").exists());
+    fs::remove_file(tmux).unwrap();
+    assert!(!preview(&["dev", "--persistent"]).status.success());
+    assert!(preview(&["dev"]).status.success());
+}
+
+#[test]
+fn workspace_plan_checks_drafts_without_writing_or_running_them() {
+    let c = Case::new("workspace-plan");
+    let web = c.0.join("web app");
+    fs::create_dir(&web).unwrap();
+    let file = c.0.join("uth.workspace.json");
+    let draft = serde_json::json!({
+        "web": {"description":"web","cwd":"web app","argv":[node_path(),"-e","require('fs').writeFileSync('ran',process.argv[1])","$literal"]},
+        "unused":{"description":"other","argv":["unused"]},
+        "$layouts":{"dev":[{"place":"tab","action":"web"},{"place":"right","shell":"work"}]}
+    });
+    let preview = |bytes: &[u8]| {
+        let mut child = c
+            .cmd()
+            .args(["workspace", "plan", "dev", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(bytes).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let bytes = serde_json::to_vec(&draft).unwrap();
+    let output = preview(&bytes);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let plan: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(plan["panes"][0]["argv"], draft["web"]["argv"]);
+    assert_eq!(plan["panes"][0]["cwd"], "web app");
+    assert_eq!(plan["panes"][1]["shell"], "work");
+    assert!(plan["panes"][1].get("argv").is_none());
+    assert!(!plan.to_string().contains("unused"));
+    assert!(!file.exists());
+    fs::write(&file, &bytes).unwrap();
+    assert_eq!(c.call(&["workspace", "plan", "dev"]), plan);
+    assert!(
+        !c.cmd()
+            .args(["workspace", "plan", "unknown"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let mut bad = draft.clone();
+    for cwd in [
+        "",
+        "..",
+        "web app/../web app",
+        "missing",
+        "uth.workspace.json",
+        c.0.to_str().unwrap(),
+    ] {
+        bad["unused"]["cwd"] = serde_json::json!(cwd);
+        let rejected = preview(&serde_json::to_vec(&bad).unwrap());
+        assert!(!rejected.status.success(), "{cwd}");
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("unused"));
+    }
+    let mut oversized = bytes.clone();
+    oversized.resize(65537, b' ');
+    assert!(!preview(&oversized).status.success());
+    assert_eq!(fs::read(&file).unwrap(), bytes);
+    assert!(!web.join("ran").exists() && !c.0.join("ran").exists());
+    let run = c
+        .cmd()
+        .current_dir(&web)
+        .args(["workspace", "run", "web"])
+        .output()
+        .unwrap();
+    assert!(run.status.success());
+    assert_eq!(fs::read_to_string(web.join("ran")).unwrap(), "$literal");
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_cwd_rejects_outside_symlinks_before_launch() {
+    let c = Case::new("workspace-path");
+    let other = Case::new("workspace-outside");
+    std::os::unix::fs::symlink(&other.0, c.0.join("link")).unwrap();
+    fs::write(
+        c.0.join("uth.workspace.json"),
+        r#"{"test":{"description":"test","cwd":"link","argv":["touch","ran"]}}"#,
+    )
+    .unwrap();
+    let result = c.cmd().args(["workspace", "run", "test"]).output().unwrap();
+    assert!(!result.status.success());
+    assert!(!other.0.join("ran").exists());
+}
+
+#[test]
+fn workspace_layouts_validate_the_whole_plan_before_launch() {
+    let c = Case::new("layout");
+    let file = c.0.join("uth.workspace.json");
+    let write = |panes: Value| {
+        fs::write(&file,serde_json::json!({
+         "test":{"description":"record invocation","argv":["node","-e","require('fs').writeFileSync('ran','')"]},
+         "$layouts":{"dev":panes}
+        }).to_string()).unwrap();
+    };
+    let steps = serde_json::json!([{"place":"tab","shell":"work"},{"place":"right","action":"test"},{"place":"down","shell":"logs"}]);
+    write(steps.clone());
+    let listing = c.call(&["workspace", "list"]);
+    assert_eq!(listing["layouts"]["dev"], steps);
+    assert!(listing["actions"].get("$layouts").is_none());
+    let unknown = c
+        .cmd()
+        .args(["workspace", "desktop", "--native", "--layout", "missing"])
+        .output()
+        .unwrap();
+    assert!(!unknown.status.success());
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("Unknown workspace layout"));
+    for panes in [
+        serde_json::json!([]),
+        serde_json::json!([{"place":"right","shell":"work"}]),
+        serde_json::json!([{"place":"tab","action":"test"},{"place":"down","action":"missing"}]),
+        serde_json::json!([{"place":"tab","shell":"test"}]),
+        serde_json::json!([{"place":"tab","shell":"work","action":"test"}]),
+        serde_json::json!([{"place":"tab","shell":"work"},{"place":"down","shell":"work"}]),
+        serde_json::json!([{"place":"tab","shell":"work","argv":["node"]}]),
+    ] {
+        write(panes);
+        assert!(
+            !c.cmd()
+                .args(["workspace", "list"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    assert!(!c.0.join("ran").exists());
+}
+
+#[test]
+fn workspace_snapshot_is_local_and_cannot_replay_commands() {
+    let c = Case::new("snapshot");
+    fs::write(c.0.join("uth.workspace.json"), "{}").unwrap();
+    let plan = serde_json::json!({"panes":[{"name":"work","place":"tab"},{"name":"logs","place":"down","target":0,"ratio":65}],"focus":1,"browser":0});
+    let save = |value: &Value| {
+        c.cmd()
+            .args(["workspace", "snapshot", "--save", &value.to_string()])
+            .output()
+            .unwrap()
+    };
+    assert!(save(&plan).status.success());
+    for (key, value) in [
+        ("action", serde_json::json!("publish")),
+        ("target", serde_json::json!(1)),
+        ("ratio", serde_json::json!(99)),
+        ("name", serde_json::json!("work")),
+    ] {
+        let mut bad = plan.clone();
+        bad["panes"][1][key] = value;
+        assert!(!save(&bad).status.success());
+    }
+    assert_eq!(c.call(&["workspace", "snapshot"]), plan);
+    let other = c.0.join("nested");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("uth.workspace.json"), "{}").unwrap();
+    let result = c
+        .cmd()
+        .current_dir(other)
+        .args(["workspace", "desktop", "--restore"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&result.stderr).contains("No saved layout"));
+    assert!(
+        !c.cmd()
+            .args(["workspace", "desktop", "--restore", "--layout", "dev"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn workspace_panels_reference_actions_without_executing_them() {
+    let c = Case::new("panels");
+    let file = c.0.join("uth.workspace.json");
+    let write = |panels: Value| {
+        fs::write(&file,serde_json::json!({
+            "$panels":panels,
+            "watch":{"description":"marker","argv":["node","-e","require('fs').writeFileSync('ran','')"]},
+            "test":{"description":"check","argv":["cargo","test"]}
+        }).to_string()).unwrap();
+    };
+    let groups = serde_json::json!([{"title":"Development","actions":["watch"]}]);
+    write(groups.clone());
+    let list = c.call(&["workspace", "list"]);
+    assert_eq!(list["panels"], groups);
+    assert_eq!(list["actions"].as_object().unwrap().len(), 2);
+    for invalid in [
+        serde_json::json!([{"title":" ","actions":["watch"]}]),
+        serde_json::json!([{"title":"Tests","actions":[]}]),
+        serde_json::json!([{"title":"Tests","actions":["unknown"]}]),
+        serde_json::json!([{"title":"Dev","actions":["watch"]},{"title":"Build","actions":["watch"]}]),
+        serde_json::json!([{"title":"Dev","actions":["watch"],"argv":["other"]}]),
+    ] {
+        write(invalid);
+        assert!(
+            !c.cmd()
+                .args(["workspace", "list"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    assert!(!c.0.join("ran").exists());
+}
+
+#[test]
+fn workspace_init_previews_then_creates_a_local_plan_without_running_scripts() {
+    let c = Case::new("workspace-init");
+    let file = c.0.join("uth.workspace.json");
+    fs::write(c.0.join("package.json"), r#"{"packageManager":"pnpm@10.0.0","scripts":{"dev":"touch ran","test":"touch ran","publish":"touch ran"}} "#).unwrap();
+    fs::write(c.0.join("Cargo.toml"), "[workspace]").unwrap();
+    let plan = c.call(&["workspace", "init"]);
+    assert!(!file.exists());
+    assert_eq!(
+        plan["dev"]["argv"],
+        serde_json::json!(["pnpm", "run", "dev"])
+    );
+    assert_eq!(
+        plan["cargo-test"]["argv"],
+        serde_json::json!(["cargo", "test"])
+    );
+    assert!(plan.get("publish").is_none());
+    assert!(!plan.to_string().contains("touch ran"));
+    assert_eq!(c.call(&["workspace", "init", "--write"]), plan);
+    let list = c.call(&["workspace", "list"]);
+    assert_eq!(list["layouts"]["dev"][0]["action"], "dev");
+    assert_eq!(list["panels"], plan["$panels"]);
+    assert!(!c.0.join("ran").exists());
+    fs::write(&file, "custom").unwrap();
+    assert!(
+        !c.cmd()
+            .args(["workspace", "init", "--write"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(fs::read_to_string(file).unwrap(), "custom");
+}
+
+#[test]
+fn workspace_init_does_not_guess_between_package_managers() {
+    let c = Case::new("workspace-locks");
+    let plan = c.call(&["workspace", "init"]);
+    assert_eq!(plan["$layouts"]["dev"][0]["shell"], "work");
+    fs::write(
+        c.0.join("package.json"),
+        r#"{"scripts":{"test":"echo ok"}}"#,
+    )
+    .unwrap();
+    fs::write(c.0.join("yarn.lock"), "").unwrap();
+    assert_eq!(c.call(&["workspace", "init"])["test"]["argv"][0], "yarn");
+    fs::write(c.0.join("pnpm-lock.yaml"), "").unwrap();
+    assert!(
+        !c.cmd()
+            .args(["workspace", "init", "--write"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(!c.0.join("uth.workspace.json").exists());
+}
+
+#[test]
+fn workspace_verify_checks_the_service_without_starting_it() {
+    use std::io::Read;
+    use std::net::TcpListener;
+    let c = Case::new("workspace-ready");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/ready", listener.local_addr().unwrap());
+    let write = |url: &str| {
+        fs::write(c.0.join("uth.workspace.json"),serde_json::json!({
+            "dev":{"description":"marker","argv":["node","-e","require('fs').writeFileSync('ran','')"],
+                "ready":{"url":url,"contains":"project-ok"}}
+        }).to_string()).unwrap();
+    };
+    for invalid in [
+        "https://example.org",
+        "http://example.org/",
+        "http://user@127.0.0.1/",
+        "http://127.0.0.1/?token=x",
+    ] {
+        write(invalid);
+        assert!(
+            !c.cmd()
+                .args(["workspace", "list"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    write(&url);
+    assert_eq!(
+        c.call(&["workspace", "list"])["actions"]["dev"]["ready"]["url"],
+        url
+    );
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    listener.set_nonblocking(false).unwrap();
+    let server = std::thread::spawn(move || {
+        let oversized = format!("project-ok{}", "x".repeat(65536));
+        for (status, body) in [
+            ("200 OK", "private-response"),
+            ("200 OK", oversized.as_str()),
+            ("302 Found", "project-ok"),
+            ("503 Busy", "project-ok"),
+            ("200 OK", "project-ok"),
+        ] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0; 2048];
+            let n = stream.read(&mut buf).unwrap();
+            assert!(buf[..n].starts_with(b"GET /ready "));
+            write!(stream,"HTTP/1.1 {status}\r\nLocation: /other\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    for (code, reason) in [
+        (200, "marker_missing"),
+        (200, "body_too_large"),
+        (302, "http_status"),
+    ] {
+        let result = c
+            .cmd()
+            .args(["workspace", "verify", "dev"])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        let data: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(data["status"], code);
+        assert_eq!(data["reason"], reason);
+        assert_eq!(data["ready"], false);
+        assert_eq!(data["attempts"], 1);
+        assert!(!data.to_string().contains("private-response"));
+    }
+    let data = c.call(&["workspace", "verify", "dev", "--wait", "4"]);
+    assert_eq!(data["ready"], true);
+    assert_eq!(data["attempts"], 2);
+    server.join().unwrap();
+    let unavailable = c
+        .cmd()
+        .args(["workspace", "verify", "dev"])
+        .output()
+        .unwrap();
+    assert!(!unavailable.status.success());
+    let failed: Value = serde_json::from_slice(&unavailable.stdout).unwrap();
+    // Windows tries a closed port again for about as long as the check waits.
+    let reason = failed["reason"].as_str().unwrap();
+    assert!(reason == "unavailable" || cfg!(windows) && reason == "timeout");
+    assert!(!c.0.join("ran").exists());
+}
+
+#[test]
+fn workspace_verify_layout_requires_a_single_healthy_round() {
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    let c = Case::new("workspace-round");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let service = |route: &str| {
+        serde_json::json!({
+            "description":"fixture", "argv":["not-a-command"],
+            "ready":{"url":format!("{endpoint}/{route}"),"contains":"ready"}
+        })
+    };
+    let plan = serde_json::json!({
+        "web":service("web"),"api":service("api"),"other":service("other"),
+        "$layouts":{"dev":[{"place":"tab","action":"web"},{"place":"right","shell":"work"},{"place":"down","action":"api"}]}
+    });
+    fs::write(c.0.join("uth.workspace.json"), plan.to_string()).unwrap();
+    let server = std::thread::spawn(move || {
+        // Neither request can finish until both have arrived.
+        for unavailable in ["api", "web", ""] {
+            let mut requests = Vec::new();
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                let route = request.split_whitespace().nth(1).unwrap().to_string();
+                assert!(matches!(route.as_str(), "/web" | "/api"));
+                requests.push((route, reader.into_inner()));
+            }
+            assert_ne!(requests[0].0, requests[1].0);
+            for (route, mut stream) in requests {
+                let code = if route[1..] == *unavailable {
+                    "503 Busy"
+                } else {
+                    "200 OK"
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 {code}\r\nConnection: close\r\nContent-Length: 5\r\n\r\nready"
+                )
+                .unwrap();
+            }
+        }
+    });
+    let result = c.call(&["workspace", "verify", "--layout", "dev", "--wait", "5"]);
+    assert_eq!(result["ready"], true);
+    assert_eq!(result["checks"][0]["action"], "web");
+    assert_eq!(result["checks"][1]["action"], "api");
+    assert_eq!(result["checks"].as_array().unwrap().len(), 2);
+    for check in result["checks"].as_array().unwrap() {
+        assert_eq!(check["attempts"], 3);
+    }
+    server.join().unwrap();
+}
+
+#[test]
+fn workspace_verify_layout_never_passes_unchecked_actions_or_just_shells() {
+    let c = Case::new("workspace-no-checks");
+    fs::write(c.0.join("uth.workspace.json"),serde_json::json!({
+        "task":{"description":"not a service","argv":["not-a-command"]},
+        "$layouts":{"empty":[{"place":"tab","shell":"work"}],"partial":[{"place":"tab","action":"task"}]}
+    }).to_string()).unwrap();
+    for layout in ["empty", "partial"] {
+        let result = c
+            .cmd()
+            .args(["workspace", "verify", "--layout", layout])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        let data: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(data["ready"], false);
+        assert_eq!(data["checks"], serde_json::json!([]));
+        if layout == "partial" {
+            assert_eq!(data["unchecked"], serde_json::json!(["task"]));
+        }
+    }
+    for args in [
+        vec!["workspace", "verify"],
+        vec!["workspace", "verify", "task", "--layout", "partial"],
+        vec!["workspace", "verify", "--layout", "unknown"],
+    ] {
+        assert!(!c.cmd().args(args).output().unwrap().status.success());
+    }
+}
+
+#[test]
+fn workspace_view_checks_rows_and_rereads_before_launch() {
+    let c = Case::new("view");
+    let node = node_path();
+    fs::create_dir(c.0.join("ticket one")).unwrap();
+    let file = c.0.join("rows.json");
+    let manifest = serde_json::json!({
+      "$views":{"tickets":{"title":"Tickets","argv":[node,"-e","const fs=require('fs');fs.writeFileSync('loaded','');process.stdout.write(fs.readFileSync('rows.json'))"],"refresh":30}},
+      "agent":{"description":"record","argv":[node,"-e","require('fs').writeFileSync('ran','yes')"]},
+      "other":{"description":"not allowed","argv":[node,"-e","process.exit(0)"]}
+    });
+    fs::write(c.0.join("uth.workspace.json"), manifest.to_string()).unwrap();
+    let list = c.call(&["workspace", "list"]);
+    assert_eq!(list["views"]["tickets"]["refresh"], 30);
+    assert!(!c.0.join("loaded").exists());
+    let row = serde_json::json!({"title":"<b>ticket</b>","id":"TV-1","cwd":"ticket one","state":"working","actions":[{"title":"Open","run":"agent"}]});
+    let mut another = row.clone();
+    another["id"] = "TV-2".into();
+    fs::write(&file, serde_json::json!({"rows":[row,another]}).to_string()).unwrap();
+    let output = c.call(&["workspace", "view", "tickets"]);
+    assert_ne!(
+        output["rows"][0]["actions"][0]["session"],
+        output["rows"][1]["actions"][0]["session"]
+    );
+    assert_eq!(output, c.call(&["workspace", "view", "tickets"]));
+    let run = |name: &str| {
+        c.cmd()
+            .args([
+                "workspace",
+                "run",
+                name,
+                "--view",
+                "tickets",
+                "--row",
+                "TV-1",
+            ])
+            .output()
+            .unwrap()
+    };
+    assert!(!run("other").status.success());
+    fs::write(&file, r#"{"rows":[]}"#).unwrap();
+    assert!(!run("agent").status.success());
+    for bad in [
+        serde_json::json!({"rows":[row,row]}),
+        serde_json::json!({"rows":[{"id":"x","title":"x","cwd":".."}]}),
+        serde_json::json!({"rows":[{"id":"x","title":"x","actions":[{"run":"missing","title":"Run"}]}]}),
+        serde_json::json!({"rows":[{"id":"x","title":"x","argv":["touch","ran"]}]}),
+    ] {
+        fs::write(&file, bad.to_string()).unwrap();
+        assert!(
+            !c.cmd()
+                .args(["workspace", "view", "tickets"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    assert!(!c.0.join("ticket one/ran").exists());
+    fs::write(&file, serde_json::json!({"rows":[row]}).to_string()).unwrap();
+    assert!(run("agent").status.success());
+    assert!(c.0.join("ticket one/ran").exists());
+    assert!(!c.0.join("ran").exists());
+}
+
+#[test]
+fn workspace_branding_is_optional_and_confined_to_the_checkout() {
+    let c = Case::new("brand");
+    let file = c.0.join("uth.workspace.json");
+    let list = ["workspace", "list"];
+    fs::write(&file, "{}").unwrap();
+    assert!(c.call(&list).get("app").is_none());
+    let write = |app: Value| fs::write(&file, serde_json::json!({"$app":app}).to_string()).unwrap();
+    let title = serde_json::json!({"title":"Örnek <app>"});
+    write(title.clone());
+    assert_eq!(c.call(&list)["app"], title);
+    fs::write(c.0.join("logo.png"), b"fixture").unwrap();
+    let app = serde_json::json!({"title":"Studio","icon":"logo.png"});
+    write(app.clone());
+    assert_eq!(c.call(&list)["app"], app);
+    let invalid = || assert!(!c.cmd().args(list).output().unwrap().status.success());
+    for value in [
+        serde_json::json!({"title":" "}),
+        serde_json::json!({"title":"x","script":"run"}),
+    ] {
+        write(value);
+        invalid();
+    }
+    for icon in [
+        "../logo.png",
+        "uth.workspace.json",
+        "missing.png",
+        c.0.join("logo.png").to_str().unwrap(),
+    ] {
+        write(serde_json::json!({"title":"Studio","icon":icon}));
+        invalid();
+    }
+    #[cfg(unix)]
+    {
+        let other = Case::new("external-brand");
+        fs::write(other.0.join("logo.png"), b"outside").unwrap();
+        std::os::unix::fs::symlink(other.0.join("logo.png"), c.0.join("linked.png")).unwrap();
+        write(serde_json::json!({"title":"Studio","icon":"linked.png"}));
+        invalid();
+    }
+}
+
+#[test]
+fn workspace_action_takes_only_the_inputs_it_declares() {
+    let c = Case::new("inputs");
+    let file = c.0.join("uth.workspace.json");
+    let action = |inputs: &str| {
+        format!(
+            r#"{{"add":{{"description":"Add","argv":["node","-e","console.log(JSON.stringify(process.argv.slice(1)))","--","{{key}}","--parts={{parts}}"],"inputs":{inputs}}}}}"#
+        )
+    };
+    fs::write(
+        &file,
+        action(r#"[{"name":"key","title":"Key"},{"name":"parts","title":"Parts","options":["a","b"],"many":true}]"#),
+    )
+    .unwrap();
+    let run = |given: &[&str]| {
+        c.cmd()
+            .args(["workspace", "run", "add"])
+            .args(given)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["--input=key={parts} & $(x)", "--input=parts=a,b"]);
+    assert!(out.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+        serde_json::json!(["{parts} & $(x)", "--parts=a,b"])
+    );
+    for given in [
+        &["--input=key=K"][..],
+        &["--input=key=", "--input=parts=a"],
+        &["--input=key=--force", "--input=parts=a"],
+        &["--input=key=K", "--input=parts=c"],
+        &["--input=key=K", "--input=parts=a", "--input=other=x"],
+        &["--input=key=K", "--input=key=L", "--input=parts=a"],
+    ] {
+        let out = run(given);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{given:?}");
+    }
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    manifest["$layouts"] = serde_json::json!({"start":[{"action":"add","place":"tab"}]});
+    fs::write(&file, manifest.to_string()).unwrap();
+    let out = c.cmd().args(["workspace", "list"]).output().unwrap();
+    assert!(
+        !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("cannot prompt")
+    );
+    for wrong in [
+        r#"[{"name":"key","title":"Key"},{"name":"absent","title":"Absent"}]"#,
+        r#"[{"name":"key","title":"Key","many":true}]"#,
+    ] {
+        fs::write(&file, action(wrong)).unwrap();
+        assert!(!run(&[]).status.success());
+    }
+}

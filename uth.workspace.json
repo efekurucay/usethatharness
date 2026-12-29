@@ -1,0 +1,24 @@
+{
+  "$panels": [
+    { "title": "Verification", "actions": ["test-workspace", "test-native", "check"] }
+  ],
+  "$layouts": {
+    "dev": [
+      { "place": "tab", "action": "test-workspace" },
+      { "place": "right", "shell": "work" }
+    ]
+  },
+  "check": {
+    "description": "Run the repository verification suite.",
+    "argv": ["sh", "scripts/check.sh"]
+  },
+  "test-native": {
+    "description": "Run Rust desktop tests after installing desktop dependencies.",
+    "cwd": "desktop/native",
+    "argv": ["cargo", "test", "--release", "--locked"]
+  },
+  "test-workspace": {
+    "description": "Test workspace discovery, literal arguments and isolated terminals.",
+    "argv": ["cargo", "test", "--locked", "--test", "cli", "workspace_"]
+  }
+}

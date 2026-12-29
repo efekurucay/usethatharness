@@ -1,0 +1,102 @@
+const { WebContentsView, session } = require('electron');
+const { randomUUID } = require('node:crypto');
+
+function allowed(value) {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return (
+    !url.username &&
+    !url.password &&
+    (url.protocol === 'https:' ||
+      (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))
+  );
+}
+
+function browser(win, notify) {
+  let view, rect, profile;
+  function layout(next) {
+    if (!next || ![next.x, next.y, next.width, next.height].every(Number.isSafeInteger)) return;
+    rect = next;
+    if (!view) return;
+    const [width, height] = win.getContentSize();
+    const x = Math.max(320, rect.x),
+      y = Math.max(48, rect.y);
+    view.setVisible(rect.width > 0 && rect.height > 0);
+    if (!rect.width || !rect.height) return;
+    view.setBounds({
+      x,
+      y,
+      width: Math.max(0, Math.min(width - x, rect.width)),
+      height: Math.max(0, Math.min(height - y, rect.height)),
+    });
+  }
+  function close() {
+    if (!view) return;
+    const old = view;
+    view = null;
+    win.contentView.removeChildView(old);
+    old.webContents.close();
+  }
+  function create() {
+    // The page gets an ephemeral profile and never receives the shell preload.
+    if (!profile) {
+      profile = session.fromPartition('preview-' + randomUUID(), { cache: false });
+      profile.setPermissionRequestHandler((_wc, _permission, done) => done(false));
+      profile.setPermissionCheckHandler(() => false);
+      profile.on('will-download', (e) => e.preventDefault());
+    }
+    view = new WebContentsView({
+      webPreferences: {
+        session: profile,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        navigateOnDragDrop: false,
+        safeDialogs: true,
+        devTools: false,
+      },
+    });
+    const wc = view.webContents;
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', (event) => {
+      if (!allowed(event.url)) event.preventDefault();
+    });
+    wc.on('will-redirect', (event) => {
+      if (event.isMainFrame && !allowed(event.url)) event.preventDefault();
+    });
+    const update = () => {
+      if (view?.webContents !== wc || wc.isDestroyed()) return;
+      notify({
+        type: 'navigation',
+        url: wc.getURL(),
+        back: wc.navigationHistory.canGoBack(),
+        forward: wc.navigationHistory.canGoForward(),
+        loading: wc.isLoading(),
+      });
+    };
+    for (const event of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading'])
+      wc.on(event, update);
+    wc.on('did-fail-load', (_e, code, desc, _url, main) => {
+      if (main && code !== -3 && view?.webContents === wc) notify({ type: 'error', text: desc });
+    });
+    win.contentView.addChildView(view);
+    layout(rect);
+    return wc;
+  }
+  function act(action, url) {
+    if (action === 'close') return close();
+    if (action === 'go') {
+      if (typeof url !== 'string' || !allowed(url)) throw Error('Enter an HTTPS or local HTTP address.');
+      const wc = view?.webContents ?? create();
+      wc.loadURL(url).catch(() => {}); // did-fail-load reports top-level errors.
+      return;
+    }
+    const wc = view?.webContents;
+    if (!wc) return;
+    if (action === 'back') wc.navigationHistory.goBack();
+    if (action === 'forward') wc.navigationHistory.goForward();
+    if (action === 'reload') wc.reload();
+  }
+  return { layout, act, close };
+}
+module.exports = { browser, allowed };

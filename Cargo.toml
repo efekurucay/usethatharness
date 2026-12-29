@@ -1,6 +1,6 @@
 [package]
 name = "usethatharness"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -19,7 +19,7 @@ getrandom = "0.4"
 
 rmcp = { version = "3.10", default-features = false, features = ["client","server","transport-streamable-http-server","transport-async-rw","transport-streamable-http-client-reqwest","reqwest-native-tls"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
-tokio = { version = "1", features = ["rt", "time", "net", "process", "sync"] }
+tokio = { version = "1", features = ["rt", "time", "net", "process", "sync", "io-util"] }
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
@@ -36,7 +36,7 @@ strip = "symbols"
 keyring = { version = "3.6.3", features = ["apple-native"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = {version = "0.61.2", features = ["Win32_Foundation"]}
+windows-sys = {version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"]}
 keyring = { version = "3.6.3", features = ["windows-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

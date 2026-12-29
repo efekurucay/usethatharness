@@ -1,0 +1,506 @@
+const { app, nativeImage, BrowserWindow, dialog } = require('electron');
+const { mkdirSync, realpathSync, writeFileSync, readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { createServer } = require('node:http');
+const assert = require('node:assert/strict');
+process.on('uncaughtException', (error) => {
+  console.error(error);
+  finish(1);
+});
+const { allowed } = require('./browser.cjs');
+const root = process.argv[2];
+assert(root, 'Run npm test to provide a disposable workspace');
+app.setPath('userData', root);
+process.env.UTH_HOME = join(root, 'data');
+process.env.UTH_TEST_IDLE = '300';
+const call = (...args) =>
+  execFileSync(process.env.UTH_WORKSPACE_CLI || 'uth', ['workspace', ...args], { cwd: root, stdio: 'pipe' });
+let probes = 0;
+const server = createServer((req, res) => {
+  if (req.url === '/health' && ++probes === 1) res.statusCode = 503;
+  res.end('Preview ready');
+});
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(fn) {
+  for (let i = 0; i < 150; i++) {
+    if (await fn()) return;
+    await delay(25);
+  }
+  throw Error('Timed out: ' + fn);
+}
+const restoring = process.env.UTH_TEST_MODE === 'restore';
+const preset = process.env.UTH_TEST_LAYOUT === '1';
+const direct = process.platform === 'win32' || process.env.UTH_DIRECT_PTY === '1';
+const hosted = process.platform === 'win32' && process.env.UTH_DIRECT_PTY !== '1';
+if (process.platform !== 'win32') process.env.SHELL = '/bin/sh';
+let approve = false;
+dialog.showMessageBoxSync = () => (approve ? 1 : 0);
+let win, rowSession;
+async function run() {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + server.address().port + '/';
+  const program = require('./fixture.cjs')(url);
+  const brand = { title: 'Örnek <studio>', icon: 'app folder/logo.png' };
+  mkdirSync(join(root, 'app folder'), { recursive: true });
+  writeFileSync(
+    join(root, 'app folder', 'fixture.cjs'),
+    "require('node:fs').appendFileSync('runs','x');\n" + program,
+  );
+  if (preset) {
+    const image = nativeImage.createFromBitmap(Buffer.alloc(64, 255), { width: 4, height: 4 });
+    writeFileSync(join(root, brand.icon), image.toPNG());
+  }
+  writeFileSync(
+    join(root, 'uth.workspace.json'),
+    JSON.stringify({
+      $app: preset ? brand : undefined,
+      $views: {
+        tickets: {
+          title: 'Tickets',
+          add: 'create',
+          argv: [
+            'node',
+            '-e',
+            "const made=require('fs').existsSync('made');console.log(" +
+              JSON.stringify(
+                JSON.stringify({
+                  rows: [
+                    {
+                      id: 'TV-1',
+                      title: '<b>Ticket</b>',
+                      detail: '<img src=x>',
+                      cwd: 'app folder',
+                      actions: [{ title: 'Run', run: 'extra' }],
+                    },
+                  ],
+                }),
+              ) +
+              ".replace('<b>Ticket</b>', made ? 'Created' : '<b>Ticket</b>'))",
+          ],
+        },
+      },
+      $panels: [{ title: 'Build <local>', actions: ['watch', 'check'] }],
+      create: {
+        description: 'Create',
+        argv: ['node', '-e', "require('fs').writeFileSync('made','');console.log('made ' + process.argv.slice(1))", '--', '{key}', '{parts}', '{type}'],
+        inputs: [
+          { name: 'key', title: '<b>Key</b>' },
+          { name: 'type', title: 'Type', options: ['two  spaces'] },
+          { name: 'parts', title: 'Parts', options: ['a', 'b'], many: true },
+        ],
+      },
+      extra: {
+        description: 'Ungrouped',
+        argv: ['node', '-e', 'console.log(process.cwd());setInterval(()=>{},1000)'],
+      },
+      $layouts: require('./fixture.cjs').layouts,
+      watch: {
+        cwd: 'app folder',
+        ready: { url: url + 'health', contains: 'Preview ready' },
+        description: 'Test input',
+        argv: ['node', 'fixture.cjs'],
+      },
+      check: { description: 'Short job', argv: ['node', '-e', 'console.log("COMPLETE");process.exit(7)'] },
+    }),
+  );
+  if (!direct && !restoring) call('open', 'watch');
+  process.argv.splice(
+    2,
+    process.argv.length,
+    root,
+    direct || preset ? '' : 'watch',
+    url,
+    preset && !restoring ? 'dev' : '',
+    restoring ? call('snapshot').toString() : '',
+  );
+  if (preset) {
+    // A host can announce live names while the initial list is still in flight.
+    const { ipcMain } = require('electron');
+    const handle = ipcMain.handle.bind(ipcMain);
+    ipcMain.handle = (channel, handler) => {
+      if (channel !== 'list') return handle(channel, handler);
+      ipcMain.handle = handle;
+      let first = true;
+      handle(channel, (event, ...args) => {
+        if (first) event.sender.send('workspace-event', { type: 'sessions' });
+        first = false;
+        return handler(event, ...args);
+      });
+    };
+  }
+  require('./' + require('./package.json').main);
+  // The app would quit with its last window, before the test has put things away.
+  app.removeAllListeners('window-all-closed');
+  app.on('window-all-closed', () => {});
+  await Promise.resolve();
+  [win] = BrowserWindow.getAllWindows();
+  assert(win, 'Desktop entry point did not open a workspace');
+  const wc = win.webContents;
+
+  if (preset) {
+    // Deliver PTY events in order, after the select IPC reply.
+    const send = wc.send.bind(wc);
+    const delayed = [];
+    wc.send = (channel, event) => {
+      if (channel === 'workspace-event' && event.type === 'attached' && event.name === 'watch') {
+        setTimeout(() => {
+          wc.send = send;
+          for (const args of delayed) send(...args);
+        }, 80);
+      } else if (!delayed.length) return send(channel, event);
+      delayed.push([channel, event]);
+    };
+  }
+  win.removeAllListeners('ready-to-show');
+  // Windows draws a window that is not shown once a second.
+  if (process.platform === 'win32') win.showInactive();
+  const errors = [];
+  wc.on('console-message', (event) => {
+    if (event.level === 'error') errors.push(event.message);
+  });
+  wc.setBackgroundThrottling(false);
+  const js = (code) => wc.executeJavaScript(code);
+  const read = () =>
+    js(`import('./renderer.js').then(({term:t})=>{
+    if(!t)return document.querySelector('footer').innerText;
+    const b=t.buffer.active;
+    return Array.from({length:t.rows},(_,i)=>b.getLine(i+b.length-t.rows)?.translateToString(true)).join('\\n')
+  })`);
+  if (preset) {
+    await until(() => js("document.querySelector('#rail header img')?.naturalWidth > 0"));
+    assert.equal(await js("document.querySelector('#rail header').textContent"), brand.title);
+    await until(() => win.getTitle() === brand.title);
+  } else {
+    await until(() => js("document.title.endsWith(' · UTH')"));
+    assert.equal(await js("document.querySelector('#rail header').textContent.trim()"), 'UTH Workspace');
+  }
+  console.log('Window and rail branding PASS');
+  if (restoring) {
+    await until(() => js("!document.body.inert && document.querySelectorAll('.pane').length===4"));
+    assert.equal(await js("document.querySelector('.tab-button.current').textContent"), 'shell-2');
+    assert.equal(await js("document.querySelector('.right').style.getPropertyValue('--ratio')"), '54%');
+    assert.equal(await js("document.querySelectorAll('.tab[hidden] .right .down .pane').length"), 2);
+    assert.equal(readFileSync(join(root, 'app folder', 'runs'), 'utf8'), 'x');
+    approve = true;
+    const closed = new Promise((resolve) => win.once('closed', resolve));
+    win.close();
+    await closed;
+    console.log('Restore without action replay PASS');
+    return;
+  }
+  if (preset) {
+    await until(() =>
+      js("!document.body.inert && document.querySelector('.tab-button.current')?.textContent==='watch'"),
+    );
+    assert.equal(await js("document.querySelectorAll('.tab[hidden] .right .down .pane').length"), 2);
+    assert.equal(await js("document.querySelectorAll('.pane').length"), 4);
+    await js("document.getElementById('refresh').click()");
+    await js(`document.querySelector('.divider').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}));
+    document.getElementById('save').click()`);
+    await until(() => js("document.getElementById('state').textContent.startsWith('Saved')"));
+    console.log('Layout and action startup OK');
+  } else if (direct) {
+    await until(() => js("document.querySelector('.tab-button')?.textContent==='shell'"));
+    await js("document.querySelector('#panels .row[data-name=watch] button').click()");
+  }
+  await until(async () => (await read()).includes('READY'));
+  await until(() => js("document.querySelector('#panels .activity')?.textContent === 'Open'"));
+  assert.equal(probes, 0);
+  for (const expected of ['Failed', 'Ready']) {
+    await js("document.getElementById('refresh').click(); document.querySelector('#panels .probe').click()");
+    await until(() =>
+      js("document.querySelector('#panels .probe')?.textContent === " + JSON.stringify(expected)),
+    );
+  }
+  assert.match(
+    await js("document.querySelector('#panels [data-name=watch] button').title"),
+    /^Open existing session · watch[\s\S]*Directory: app folder/,
+  );
+  assert.doesNotMatch(
+    await js("document.querySelector('#panels [data-name=check] button').title"),
+    /Open existing session/,
+  );
+  assert.equal(probes, 2);
+  await js("document.querySelector('#layout-checks button').click()");
+  await until(() => js("document.querySelector('#layout-checks output')?.textContent === 'watch · Ready'"));
+  assert.equal(probes, 3);
+  console.log('Readiness checks PASS');
+  await until(() => win.contentView.children.length);
+  const page = win.contentView.children[0].webContents;
+  await until(async () => (await page.executeJavaScript('document.body?.innerText')) === 'Preview ready');
+  assert.equal(
+    await page.executeJavaScript('typeof window.workspace+typeof window.require'),
+    'undefinedundefined',
+  );
+  for (const value of [
+    'file:///tmp',
+    'http://example.org',
+    'javascript:alert(1)',
+    'https://user@example.org',
+  ])
+    assert(!allowed(value));
+  await page.executeJavaScript("location.href='/next'", true);
+  await until(
+    async () => page.getURL() === url + 'next' && (await js("!document.getElementById('back').disabled")),
+  );
+  await js("document.getElementById('back').click()");
+  await until(() => page.getURL() === url);
+  assert.equal(
+    win.contentView.children[0].getBounds().y,
+    await js("document.getElementById('preview').getBoundingClientRect().top"),
+    'preview aligns with toolbar',
+  );
+  await js(`window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyP',metaKey:true,ctrlKey:true,shiftKey:true}));
+    {const q=document.getElementById('query');q.value='watch';q.dispatchEvent(new Event('input'))}`);
+  await until(() => !win.contentView.children[0].getVisible());
+  assert.equal(await js("document.querySelector('#matches button')?.innerText.includes('Session')"), true);
+  assert.equal(await js("document.querySelectorAll('#matches button').length"), 2);
+  await js("document.getElementById('query').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))");
+  await until(() => win.contentView.children[0].getVisible());
+  assert.equal(win.contentView.children[0].webContents, page);
+  assert.equal(probes, 3);
+  let picked = false;
+  dialog.showOpenDialog = async () => {
+    picked = true;
+    return { canceled: true };
+  };
+  await js("document.getElementById('commands').click();document.querySelector('#matches button').click()");
+  await until(() => picked);
+  console.log('Palette selection, project cancellation and preview bounds PASS');
+  const width = win.contentView.children[0].getBounds().width;
+  await js("document.querySelector('#split').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft'}))");
+  await until(() => win.contentView.children[0].getBounds().width > width);
+  await js("document.querySelector('#split').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}))");
+  await until(() => win.contentView.children[0].getBounds().width <= width + 1);
+  assert.equal(
+    await js("document.getElementById('detect').click();document.getElementById('url').value"),
+    url,
+  );
+  const samples = [];
+  const press = (key) =>
+    js(`import('./renderer.js').then(({term:t})=>{
+      t.focus();
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'${key}',keyCode:'${key}'.toUpperCase().charCodeAt(0),bubbles:true,cancelable:true}));
+    })`);
+  for (let n = 1; n <= 10; n++) {
+    if (n === 10) {
+      await press('s');
+      await until(async () => (await read()).includes('stream-9'));
+    }
+    const start = performance.now();
+    await press(n === 9 ? 'b' : 'p');
+    await js(`import('./renderer.js').then(({term:t})=>new Promise((resolve,reject)=>{
+      const deadline=performance.now()+5000;
+      function check(){
+        const b=t.buffer.active;
+        for(let i=Math.max(0,b.cursorY-3);i<=b.cursorY;i++)
+          if(b.getLine(b.length-t.rows+i)?.translateToString(true).includes('${n === 10 ? 'stream-' : 'ack-'}${n}'))return requestAnimationFrame(()=>resolve(true));
+        if(performance.now()>deadline)return reject(Error('input timeout #${n}'));
+        requestAnimationFrame(check);
+      }
+      check();
+    }))`);
+    samples.push(Math.round(performance.now() - start));
+  }
+  assert(!(await read()).includes('stream-end'));
+  await until(async () => (await read()).includes('stream-end'));
+  console.log('Input to frame ms (8 idle, burst, during stream)', samples);
+  const memory = () =>
+    Math.round(app.getAppMetrics().reduce((a, m) => a + m.memory.workingSetSize, 0) / 1024);
+  console.log('Electron total working sets MiB', memory());
+  const cols = () => js("import('./renderer.js').then(m=>m.term.cols)");
+  const [widthBefore, heightBefore] = win.getContentSize();
+  win.setContentSize(900, 570);
+  await js("document.getElementById('split').dispatchEvent(new MouseEvent('dblclick'))");
+  await until(() => js("document.body.classList.contains('folded') && innerWidth===900"));
+  await until(async () => (await cols()) >= 64 && (await cols()) < 80);
+  assert(
+    await js(
+      "document.body.scrollWidth===innerWidth && document.querySelector('form').scrollWidth<=document.querySelector('form').clientWidth",
+    ),
+  );
+  win.setContentSize(widthBefore, heightBefore);
+  await until(() => js("!document.body.classList.contains('folded')"));
+  await until(async () => (await cols()) >= 80);
+  let before = await cols();
+  await js("document.getElementById('sidebar').click()");
+  await until(async () => (await cols()) > before);
+  assert.equal(await js("document.getElementById('sidebar').getAttribute('aria-expanded')"), 'false');
+  await js("document.getElementById('sidebar').click()");
+  await until(async () => (await cols()) === before);
+  await js(
+    "window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyL',metaKey:true,ctrlKey:true,altKey:true}))",
+  );
+  assert.equal(await js('document.activeElement.id'), 'url');
+  await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+  assert.equal(await js("document.querySelector('.pane.focused').contains(document.activeElement)"), true);
+  console.log('Sidebar and keyboard focus PASS');
+  await js("document.getElementById('close').click()");
+  await until(async () => page.isDestroyed() && (await cols()) > before);
+  await delay(300);
+  console.log('After close MiB', memory(), 'columns', before, await cols());
+  await js("document.getElementById('toggle').click()");
+  assert.equal(win.contentView.children.length, 0);
+  assert.equal(await js("document.querySelector('#panels summary').textContent"), 'Build <local>');
+  assert.equal(await js("document.querySelectorAll('#actions .row').length"), 2);
+  assert.equal(await js("document.querySelector('#actions .row:last-child').dataset.name"), 'extra');
+  assert.equal(await js("document.querySelector('#panels [data-name=watch] .activity').textContent"), 'Open');
+  await js("document.querySelector('#panels [data-name=check] .activity').click()");
+  await until(async () => (await read()).includes('Exit 7'));
+  assert(!(await read()).includes('READY'));
+  if (direct) {
+    await until(() =>
+      js("document.querySelector('#panels [data-name=check] .activity')?.textContent==='Exit 7'"),
+    );
+    await js("document.querySelector('#panels [data-name=watch] button').click()");
+    await until(async () => (await read()).includes('stream-end'));
+    await js("document.querySelector('#panels [data-name=check] .activity').click()");
+    assert((await read()).includes('Exit 7'));
+  }
+  const click = (id) => js(`document.getElementById('${id}').click()`);
+  const count = () => js("document.querySelectorAll('.tab:not([hidden]) .pane').length");
+  const send = (word) => js(`import('./panes.js').then(m=>workspace.input(m.active.id,'echo ${word}\\r'))`);
+  await js("document.querySelector('#sessions .row[data-name=watch] button').click()");
+  await until(() => js("document.querySelector('.tab-button.current')?.textContent==='watch'"));
+  await delay(100);
+  before = await cols();
+  const key = (code) =>
+    js(
+      `window.dispatchEvent(new KeyboardEvent('keydown',{code:'${code}',metaKey:true,ctrlKey:true,altKey:true}))`,
+    );
+  const focused = (name) => js(`import('./panes.js').then(m=>m.active?.id && m.active?.name==='${name}')`);
+  await key('KeyD');
+  await until(
+    async () =>
+      (await count()) === 2 &&
+      (await focused(direct || preset ? 'shell-2' : 'shell')) &&
+      (await cols()) < before,
+  );
+  await send('RIGHT_OK');
+  await until(async () => (await read()).includes('RIGHT_OK'));
+  await click('down');
+  await until(async () => (await count()) === 3 && (await focused(direct || preset ? 'shell-3' : 'shell-2')));
+  await send('BELOW_OK');
+  await until(async () => (await read()).includes('BELOW_OK'));
+  assert(!(await read()).includes('RIGHT_OK'));
+  assert.equal(
+    await js("getComputedStyle(document.querySelector('.group .pane.focused')).outlineStyle"),
+    'solid',
+    'focused pane must be visible',
+  );
+  const narrow = await cols();
+  await click('zoom');
+  await until(async () => (await cols()) === before);
+  await click('zoom');
+  await until(async () => (await cols()) === narrow);
+  const divider = "document.querySelector('.tab:not([hidden]) .right > .divider')";
+  await js(divider + ".dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft'}))");
+  await until(async () => (await cols()) > narrow);
+  await js(divider + ".dispatchEvent(new MouseEvent('dblclick'))");
+  await until(async () => (await cols()) === narrow);
+  console.log('Three panes + one background tab MiB', memory());
+  await key('BracketLeft');
+  await until(async () => (await read()).includes('RIGHT_OK'));
+  assert(!(await read()).includes('BELOW_OK'));
+  if (direct && !hosted) {
+    await click('dismiss');
+    await delay(100);
+    assert.equal(await count(), 3);
+  }
+  approve = true;
+  await click('dismiss');
+  await until(async () => (await count()) === 2);
+
+  await until(async () => (await read()).includes('BELOW_OK'));
+  await click('dismiss');
+  await until(async () => (await count()) === 1 && (await cols()) === before);
+  await press('p');
+  await until(async () => (await read()).includes('ack-11'));
+  console.log('Nested splits, focus, isolation and resize OK');
+  assert.equal(readFileSync(join(root, 'app folder', 'runs'), 'utf8'), 'x', 'watch must start only once');
+  assert.equal(await js("document.querySelectorAll('#views article').length"), 0);
+  await js("document.querySelector('#views summary').click()");
+  await until(() => js("document.querySelector('#views strong')?.textContent === '<b>Ticket</b>'"));
+  assert.equal(await js("document.querySelectorAll('#views img,#views b').length"), 0);
+  await js("document.querySelector('#views details > button:last-child').click()");
+  await js("document.querySelector('#ask form').requestSubmit()");
+  assert(await js("document.getElementById('ask').open"), 'an empty answer must not be taken');
+  assert.equal(await js("document.querySelectorAll('#ask b').length"), 0);
+  await js(
+    "const key=document.querySelector('#ask label input');key.value='K 1';key.dispatchEvent(new Event('input'));document.querySelector('#ask fieldset input').click();document.querySelector('#ask form').requestSubmit()",
+  );
+  await until(async () => (await focused('create')) && (await read()).includes('made K 1,b,two  spaces'));
+  if (!direct) {
+    await until(async () => (await read()).includes('Press Enter'));
+    assert.equal(await js("document.querySelector('#views strong').textContent"), '<b>Ticket</b>');
+    await js("import('./panes.js').then(m=>workspace.input(m.active.id,'\\r'))");
+  }
+  await until(() => js("document.querySelector('#views strong')?.textContent === 'Created'"));
+  console.log('Action form PASS');
+  rowSession = JSON.parse(call('view', 'tickets')).rows[0].actions[0].session;
+  await js("document.querySelector('#views article button').click()");
+  await until(async () => (await focused(rowSession)) && (await read()).includes('app folder'));
+  const state = (name, state) =>
+    wc.send('workspace-event', { type: 'session', name, state, message: '<img src=x>' });
+  state('watch', 'done');
+  state(rowSession, 'blocked');
+  await until(() =>
+    js(
+      "document.querySelectorAll('#attention button').length===2 && document.querySelector('#views article small').textContent==='blocked' && document.querySelector('.tab-button.current').dataset.state==='blocked'",
+    ),
+  );
+  await js("document.querySelector('#attention button').click()");
+  await until(
+    async () =>
+      (await focused('watch')) && (await js("document.querySelectorAll('#attention button').length===1")),
+  );
+  state('watch', 'done');
+  state(rowSession, 'working');
+  await until(() => js("document.querySelectorAll('#attention button').length===0"));
+  console.log('View rendering, row action, tab state and Needs you PASS');
+  const tabCount = await js("document.querySelectorAll('.tab-button').length");
+  await js("document.getElementById('new').click(); document.getElementById('new').click()");
+  await until(() => js(`document.querySelectorAll('.tab-button').length === ${tabCount + 2} && import('./panes.js').then(m => !!m.active?.id)`));
+  console.log('Queued shell tabs PASS');
+  assert.deepEqual(errors, []);
+  const closed = new Promise((resolve) => win.once('closed', resolve));
+  win.close();
+  await closed;
+  if (!direct) assert(call('status').toString().includes('watch'));
+  console.log('PASS');
+}
+app
+  .whenReady()
+  .then(run)
+  .then(
+    () => finish(0),
+    async (e) => {
+      console.error(e);
+      if (win && !win.isDestroyed())
+        console.log(await win.webContents.executeJavaScript('document.body.innerText.slice(0,350)'));
+      finish(1);
+    },
+  );
+/** What goes on without the window would hold the folder of the test. */
+async function endHosted() {
+  const { Sessions } = await import('./client/sessions.ts');
+  const { program } = await import('./client/program.ts');
+  const sessions = new Sessions(realpathSync(root), { node: program('node').file, idle: 300 }, () => {});
+  await sessions.start();
+  for (const { name } of sessions.list()) await sessions.stop(name);
+  sessions.leave();
+  await delay(1500);
+}
+async function finish(code) {
+  if (hosted) await endHosted().catch(console.error);
+  if (!direct)
+    for (const name of [rowSession, 'create', 'watch', 'check', 'shell', 'shell-2', 'shell-3', 'shell-4', 'shell-5', 'tools', 'logs'].filter(
+      Boolean,
+    ))
+      try {
+        call('stop', name);
+      } catch {}
+  server.close();
+  app.exit(code);
+}

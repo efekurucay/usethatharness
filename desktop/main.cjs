@@ -1,0 +1,347 @@
+const { app, nativeImage, BrowserWindow, ipcMain, dialog, shell: system } = require('electron');
+const { join, basename, dirname, relative, isAbsolute, sep } = require('node:path');
+const { realpathSync, readFileSync, chmodSync, existsSync, statSync } = require('node:fs');
+const { pathToFileURL } = require('node:url');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const pty = require('node-pty');
+const { browser } = require('./browser.cjs');
+const execute = promisify(execFile);
+// In the Windows package uth.exe is beside the folder of the app, and Node.js for the terminal host in it.
+const packaged = app.isPackaged && process.platform === 'win32';
+const cli = app.isPackaged && process.platform === 'darwin'
+  ? join(dirname(process.execPath), 'uth')
+  : process.env.UTH_WORKSPACE_CLI || (packaged ? join(dirname(process.execPath), '..', 'uth.exe') : 'uth');
+const valid = (name) => typeof name === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(name);
+const dimensions = (c, r) =>
+  Number.isSafeInteger(c) && Number.isSafeInteger(r) && c >= 2 && r >= 2 && c <= 1000 && r <= 500;
+
+// The macOS prebuild ships a non-executable PTY helper in the npm tarball.
+if (process.platform === 'darwin') {
+  const helper = join(__dirname, 'node_modules/node-pty/prebuilds/darwin-' + process.arch, 'spawn-helper');
+  if (existsSync(helper) && !(statSync(helper).mode & 0o100)) chmodSync(helper, 0o755);
+}
+
+// PowerShell writes in the code page of the console, which is not UTF-8 on its own.
+const POWERSHELL = [
+  '-NoLogo',
+  '-NoExit',
+  '-Command',
+  '[Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
+];
+
+function projectIcon(root, icon) {
+  // Recheck the target at use time. Only a decoded, resized image reaches the page.
+  const file = realpathSync(join(root, icon));
+  const local = relative(realpathSync(root), file);
+  if (isAbsolute(local) || local === '..' || local.startsWith('..' + sep)) return;
+  const stat = statSync(file);
+  if (!stat.isFile() || stat.size > 1024 * 1024) return;
+  const png = readFileSync(file);
+  if (png.length < 24 || png.toString('hex', 0, 8) !== '89504e470d0a1a0a') return;
+  if (png.readUInt32BE(16) > 1024 || png.readUInt32BE(20) > 1024) return;
+  const image = nativeImage.createFromBuffer(png);
+  if (!image.isEmpty()) return image;
+}
+
+function createWorkspace(root, initial = {}) {
+  const cwd = realpathSync(root);
+  const direct = process.env.UTH_DIRECT_PTY === '1';
+  // Terminals that go on without the window: on Windows in a host of our own, elsewhere in tmux.
+  const hosted = process.platform === 'win32' && !direct;
+  const file = join(__dirname, 'index.html');
+  const win = new BrowserWindow({
+    width: 1480,
+    height: 930,
+    minWidth: 900,
+    minHeight: 540,
+    show: false,
+    title: 'UTH Workspace',
+    backgroundColor: '#101215',
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 16 } }
+      : {}),
+    webPreferences: {
+      preload: join(__dirname, 'preload.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  const wc = win.webContents;
+  wc.on('will-navigate', (e) => e.preventDefault());
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  const trusted = (e) =>
+    e.sender === wc && e.senderFrame === wc.mainFrame && e.senderFrame.url === pathToFileURL(file).href;
+  const notify = (data) => {
+    if (!wc.isDestroyed()) wc.send('workspace-event', data);
+  };
+  const preview = browser(win, notify);
+  const invoke = (key, fn) =>
+    ipcMain.handle(key, (e, ...args) => {
+      if (!trusted(e)) throw Error('Unexpected sender');
+      return fn(...args);
+    });
+  const listen = (key, fn) =>
+    ipcMain.on(key, (e, ...args) => {
+      if (trusted(e)) fn(...args);
+    });
+  async function call(...args) {
+    const { stdout } = await execute(cli, ['--json', 'workspace', ...args], {
+      cwd,
+      windowsHide: true,
+      timeout: 6000,
+      maxBuffer: 524288,
+    });
+    return JSON.parse(stdout);
+  }
+  const loading =
+    hosted &&
+    Promise.all([import('./client/sessions.ts'), import('./client/program.ts')]).then(([{ Sessions }, { program }]) => ({
+      program,
+      // Not the Node.js of Electron: a host that ran from the app would hold its files.
+      sessions: new Sessions(cwd, { node: packaged ? join(process.resourcesPath, 'node.exe') : program('node').file, ...(process.env.UTH_TEST_IDLE && { idle: Number(process.env.UTH_TEST_IDLE) }) }, notify),
+    }));
+  let sessions;
+  const ready = loading
+    ? loading.then(async (host) => {
+        sessions = host.sessions;
+        await sessions.start();
+        return host;
+      })
+    : Promise.resolve();
+  ready.catch(() => {});
+  const clients = new Map();
+  const exits = new Set();
+  let closing = false;
+  let nextId = 0;
+  function detach(id) {
+    sessions?.detach(id);
+    const client = clients.get(id);
+    if (!client) return;
+    clients.delete(id);
+    client.term.resume();
+    client.term.kill();
+  }
+  function detachAll() {
+    for (const id of clients.keys()) detach(id);
+    sessions?.leave();
+    preview.close();
+  }
+  invoke('project', async () => {
+    const choice = await dialog.showOpenDialog(win, {
+      title: 'Open trusted project',
+      properties: ['openDirectory'],
+    });
+    if (choice.canceled) return;
+    await execute(cli, ['workspace', 'desktop'], {
+      cwd: choice.filePaths[0],
+      windowsHide: true,
+      timeout: 6000,
+    });
+  });
+  invoke('list', async () => {
+    const [state, manifest] = await Promise.all([
+      hosted
+        ? ready.then(({ sessions }) => {
+            const all = sessions.list();
+            const terminals = all.filter(({ code }) => code === null).map(({ name }) => name);
+            return { root: cwd, terminals, sessions: all };
+          })
+        : direct
+          ? { root: cwd, terminals: Array.from(clients.values(), (c) => c.name) }
+          : call('status'),
+      call('list').catch((err) => ({ actions: {}, problem: err.stderr })),
+    ]);
+    const startup = initial ?? {};
+    if (initial && manifest.app?.icon) {
+      try {
+        const image = projectIcon(manifest.root, manifest.app.icon);
+        if (image) {
+          if (process.platform === 'darwin') app.dock.setIcon(image);
+          else win.setIcon(image);
+          startup.logo = image.resize({ width: 64, height: 64 }).toDataURL();
+        } else manifest.problem = 'Expected a PNG icon up to 1024 × 1024.';
+      } catch {
+        manifest.problem = 'Could not load project icon.';
+      }
+    }
+    initial = null;
+    return { ...state, ...manifest, project: basename(state.root), initial: startup, direct, hosted };
+  });
+  invoke('view', (name) => {
+    if (!valid(name)) throw Error('Invalid view');
+    return call('view', name);
+  });
+  invoke('verify', async (name, layout) => {
+    if (!valid(name)) throw Error('Invalid action');
+    try {
+      return await call('verify', layout === true ? '--layout' : '--', name);
+    } catch (error) {
+      if (error.code === 1 && error.stdout) return JSON.parse(error.stdout);
+      throw Error('Could not check service. Refresh the project actions.');
+    }
+  });
+  invoke('save', (plan) => call('snapshot', '--save', JSON.stringify(plan)));
+  invoke('select', async (name, mode, cols, rows, context, inputs) => {
+    if (!valid(name) || !['shell', 'open', 'attach'].includes(mode) || !dimensions(cols, rows))
+      throw Error('Invalid terminal');
+    const id = ++nextId;
+    const shell = mode === 'shell';
+    if (
+      context &&
+      (mode !== 'open' || !valid(context.run) || !valid(context.view) || typeof context.rowId !== 'string')
+    )
+      throw Error('Invalid row action');
+    const action = context ? [context.run, '--view', context.view, '--row=' + context.rowId] : [name];
+    for (const [key, value] of Object.entries(inputs ?? {})) {
+      if (!valid(key) || typeof value !== 'string') throw Error('Invalid input');
+      action.push('--input=' + key + '=' + value);
+    }
+    if (hosted) {
+      const { sessions, program } = await ready;
+      if (mode !== 'attach' && !sessions.runs(name)) {
+        const { file, args } = program(shell ? 'powershell' : cli);
+        const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^ELECTRON_/i.test(key)));
+        await sessions.open(name, { file, args: [...args, ...(shell ? POWERSHELL : ['workspace', 'run', ...action])], cwd, env }, cols, rows, context && { view: context.view, rowId: context.rowId, run: context.run });
+      }
+      if (closing || win.isDestroyed()) return;
+      notify({ type: 'attached', name, id });
+      sessions.attach(id, name, cols, rows);
+      return;
+    }
+    if (!direct && mode !== 'attach') {
+      const result = await call('open', shell ? '--shell' : '--hold', ...action);
+      if (result.started !== name) throw Error('Session name mismatch');
+    }
+    if (closing || win.isDestroyed()) return;
+    const executable =
+      direct && shell
+        ? process.platform === 'win32'
+          ? 'powershell.exe'
+          : process.env.SHELL || '/bin/sh'
+        : cli;
+    if (direct && mode === 'attach') throw Error('Session has ended');
+    const args = direct
+      ? shell
+        ? process.platform === 'win32'
+          ? ['-NoLogo', '-NoProfile']
+          : []
+        : ['workspace', 'run', ...action]
+      : ['workspace', 'attach', name];
+    const term = pty.spawn(executable, args, {
+      cwd,
+      cols,
+      rows,
+      name: 'xterm-256color',
+      env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
+    });
+    const exit = Promise.withResolvers();
+    exits.add(exit.promise);
+    const client = { id, term, name };
+    clients.set(id, client);
+    notify({ type: 'attached', name, id });
+    // Coalesce small PTY fragments. Pause the reader if the canvas falls behind.
+    let pending = '',
+      waiting = false,
+      timer,
+      paused = false;
+    function flush() {
+      timer = null;
+      if (!clients.has(id) || waiting || !pending) return;
+      waiting = true;
+      notify({ type: 'data', id, text: pending });
+      pending = '';
+    }
+    term.onData((text) => {
+      if (!clients.has(id)) return;
+      pending += text;
+      if (pending.length >= 65536 && !paused) {
+        term.pause();
+        paused = true;
+      }
+      if (!waiting && !timer) timer = setTimeout(flush, 4);
+    });
+    client.ack = () => {
+      waiting = false;
+      if (paused) {
+        term.resume();
+        paused = false;
+      }
+      if (!timer) flush();
+    };
+    term.onExit(({ exitCode }) => {
+      exits.delete(exit.promise);
+      exit.resolve();
+      clearTimeout(timer);
+      if (!clients.has(id)) return;
+      if (pending) notify({ type: 'data', id, text: pending });
+      clients.delete(id);
+      notify({ type: 'detached', id, exitCode });
+    });
+  });
+
+  function confirmStop(name) {
+    return (
+      dialog.showMessageBoxSync(win, {
+        type: 'warning',
+        message: 'Stop ' + name + '?',
+        detail: 'Unsaved work may be lost.',
+        buttons: ['Cancel', 'Stop'],
+        cancelId: 0,
+        defaultId: 0,
+      }) === 1
+    );
+  }
+  invoke('remove', (id) => {
+    const client = clients.get(id);
+    if (client && direct && !confirmStop(client.name)) return false;
+    detach(id);
+    return true;
+  });
+  invoke('stop', async (name) => {
+    if (!valid(name) || direct) throw Error('Invalid session');
+    if (confirmStop(name)) await (hosted ? sessions.stop(name) : call('stop', name));
+  });
+  listen('input', (id, text) => {
+    if (typeof text !== 'string') return;
+    if (hosted) sessions?.type(id, text);
+    else clients.get(id)?.term.write(text);
+  });
+  listen('fit', (id, c, r) => {
+    if (!dimensions(c, r)) return;
+    if (hosted) return sessions?.resize(id, c, r);
+    clients.get(id)?.term.resize(c, r);
+    notify({ type: 'size', id, cols: c, rows: r });
+  });
+  listen('ack', (id, mark) => {
+    if (!hosted) clients.get(id)?.ack();
+    else if (mark) sessions?.drawn(id, mark);
+  });
+  listen('look', (id) => sessions?.look({ pane: id }));
+  win.on('focus', () => sessions?.look({ watched: true }));
+  win.on('blur', () => sessions?.look({ watched: false }));
+  // Of the web only: a terminal shows text from anywhere, and other kinds start programs.
+  listen('link', (url) => {
+    if (typeof url === 'string' && /^https?:\/\//i.test(url) && URL.canParse(url)) void system.openExternal(url);
+  });
+  listen('layout', preview.layout);
+  invoke('browser', preview.act);
+  win.on('close', (event) => {
+    event.preventDefault();
+    if (closing || (direct && clients.size && !confirmStop('all window sessions'))) return;
+    closing = true;
+    // Keep the Node event loop alive through native PTY exit callbacks.
+    detachAll();
+    const limit = setTimeout(() => win.destroy(), 3000);
+    Promise.all([...exits]).then(() => {
+      clearTimeout(limit);
+      if (!win.isDestroyed()) win.destroy();
+    });
+  });
+  wc.on('render-process-gone', detachAll);
+  win.once('ready-to-show', () => win.show());
+  win.loadFile(file);
+  return win;
+}
+module.exports = { createWorkspace };

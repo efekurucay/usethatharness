@@ -1,0 +1,182 @@
+use super::{Manifest, Task, valid};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    process::Stdio,
+    time::Duration,
+};
+use tokio::io::AsyncReadExt;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct View {
+    title: String,
+    argv: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refresh: Option<u32>,
+    /// The action that adds a row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    add: Option<String>,
+}
+
+impl View {
+    pub(super) fn validate(&self, name: &str, actions: &BTreeMap<String, Task>) -> Result<()> {
+        ensure!(
+            valid(name)
+                && !self.title.trim().is_empty()
+                && self
+                    .argv
+                    .first()
+                    .is_some_and(|a| !a.trim().is_empty() && !a.starts_with('-'))
+                && self.refresh.is_none_or(|s| s > 0)
+                && self.add.as_ref().is_none_or(|a| actions.contains_key(a)),
+            "Invalid view: {name}"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Output {
+    rows: Vec<Row>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Row {
+    id: String,
+    title: String,
+    #[serde(default)]
+    detail: String,
+    #[serde(default)]
+    state: Option<State>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    actions: Vec<Button>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum State {
+    Working,
+    Blocked,
+    Done,
+    Error,
+    Idle,
+    Unknown,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Button {
+    title: String,
+    run: String,
+    #[serde(skip_deserializing)]
+    session: String,
+}
+
+async fn query(dir: &Path, view: &View) -> Result<Output> {
+    const LIMIT: u64 = 256 * 1024;
+    let mut child = tokio::process::Command::from(super::program(&view.argv[0]))
+        .args(&view.argv[1..])
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .context("Cannot start project view")?;
+    let mut bytes = Vec::new();
+    child
+        .stdout
+        .take()
+        .context("Missing view output")?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .await?;
+    ensure!(bytes.len() as u64 <= LIMIT, "View exceeds 256 KiB");
+    ensure!(child.wait().await?.success(), "View command failed");
+    serde_json::from_slice(&bytes).context("Invalid project view JSON")
+}
+
+pub(super) fn read(dir: &Path, project: &Manifest, name: &str) -> Result<Output> {
+    let view = project.views.get(name).context("Unknown project view")?;
+    let mut output = crate::runtime()?
+        .block_on(async { tokio::time::timeout(Duration::from_secs(5), query(dir, view)).await })
+        .context("View timed out")??;
+    let mut ids = BTreeSet::new();
+    let mut dirs = BTreeSet::new();
+    for row in &mut output.rows {
+        ensure!(
+            !row.id.trim().is_empty()
+                && row.id.len() <= 128
+                && !row.id.chars().any(char::is_control)
+                && ids.insert(&row.id)
+                && !row.title.trim().is_empty(),
+            "Invalid or duplicate view row"
+        );
+        if let Some(cwd) = &row.cwd
+            && dirs.insert(cwd)
+        {
+            super::directory(dir, Some(cwd)).context("Invalid view directory")?;
+        }
+        let mut actions = BTreeSet::new();
+        for button in &mut row.actions {
+            ensure!(
+                project.actions.contains_key(&button.run)
+                    && actions.insert(&button.run)
+                    && !button.title.trim().is_empty(),
+                "Invalid or duplicate view action"
+            );
+            let key = serde_json::to_vec(&(name, &row.id, &button.run))?;
+            button.session = format!("row-{}", &format!("{:x}", Sha256::digest(key))[..24]);
+            ensure!(
+                !project.actions.contains_key(&button.session),
+                "Session name conflicts with action"
+            );
+        }
+    }
+    Ok(output)
+}
+
+// Re-read on explicit activation so a stale button cannot run a removed action.
+pub(super) fn task(
+    dir: &Path,
+    name: &str,
+    view: Option<&str>,
+    row: Option<&str>,
+) -> Result<(String, Task)> {
+    let mut project = super::manifest(dir)?;
+    let (Some(view), Some(id)) = (view, row) else {
+        return Ok((
+            name.into(),
+            project
+                .actions
+                .remove(name)
+                .context("Unknown workspace action")?,
+        ));
+    };
+    let row = read(dir, &project, view)?
+        .rows
+        .into_iter()
+        .find(|r| r.id == id)
+        .context("Unknown view row")?;
+    let button = row
+        .actions
+        .into_iter()
+        .find(|a| a.run == name)
+        .context("Action unavailable on row")?;
+    let mut task = project
+        .actions
+        .remove(name)
+        .context("Unknown workspace action")?;
+    if row.cwd.is_some() {
+        task.cwd = row.cwd;
+    }
+    Ok((button.session, task))
+}
