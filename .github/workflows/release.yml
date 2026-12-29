@@ -77,6 +77,27 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
+      # Homebrew has no tmux binary for Intel, and building it with all it wants takes longer than this job may.
+      - name: Build tmux for the package check
+        if: matrix.platform == 'macos-x64'
+        run: |
+          command -v tmux && exit
+          tools="$RUNNER_TEMP/tmux"
+          mkdir "$RUNNER_TEMP/tmux-source"
+          cd "$RUNNER_TEMP/tmux-source"
+          curl -fsSLO https://github.com/libevent/libevent/releases/download/release-2.1.12-stable/libevent-2.1.12-stable.tar.gz
+          curl -fsSLO https://github.com/tmux/tmux/releases/download/3.5a/tmux-3.5a.tar.gz
+          shasum -a 256 -c <<'SUMS'
+          92e6de1be9ec176428fd2367677e61ceffc2ee1cb119035037a27d346b0403bb  libevent-2.1.12-stable.tar.gz
+          16216bd0877170dfcc64157085ba9013610b12b082548c7c9542cc0103198951  tmux-3.5a.tar.gz
+          SUMS
+          tar -xzf libevent-2.1.12-stable.tar.gz
+          tar -xzf tmux-3.5a.tar.gz
+          (cd libevent-2.1.12-stable && ./configure --prefix="$tools" --disable-shared --disable-openssl --disable-samples --disable-libevent-regress && make -j4 install)
+          export LIBEVENT_CFLAGS="-I$tools/include" LIBEVENT_CORE_CFLAGS="-I$tools/include"
+          export LIBEVENT_LIBS="-L$tools/lib -levent" LIBEVENT_CORE_LIBS="-L$tools/lib -levent_core"
+          (cd tmux-3.5a && ./configure --prefix="$tools" --disable-utf8proc && make -j4 install)
+          echo "$tools/bin" >> "$GITHUB_PATH"
       - name: Smoke test and package
         run: |
           mkdir packages

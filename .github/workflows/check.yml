@@ -56,6 +56,8 @@ jobs:
         run: |
           npm run check
           npm run test:host
+      # Windows keeps a window that is shown within the screen, which is 1024 wide here.
+      - run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Exercise terminal splits and preview
         working-directory: desktop
         run: |
