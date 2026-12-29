@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, fork } from 'node:child_process';
+import { execFileSync, fork, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer, type Socket } from 'node:net';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
@@ -28,9 +28,12 @@ const count = (what: RegExp): number => log().split('\n').filter((line) => what.
 const ended = (): number => count(/nobody needs it$/);
 const allEnded = (): Promise<boolean> => until(() => ended() === count(/ started$/), 'the hosts to end');
 
+/** What a starter tells. One that ends without a word would be waited for without end. */
+const said = (one: ChildProcess): Promise<unknown[]> => Promise.race([once(one, 'message'), once(one, 'exit').then(([code]) => Promise.reject(new Error(`the starter ended (${code})`)))]);
+
 test('many starts at once end with one host, which ends when nobody needs it', async () => {
   const starters = Array.from({ length: 6 }, () => fork(path.join(import.meta.dirname, 'starter.ts'), [root, String(options.idle)]));
-  const answers = await Promise.all(starters.map(async (one) => (await once(one, 'message'))[0] as Where));
+  const answers = await Promise.all(starters.map(async (one) => (await said(one))[0] as Where));
   assert.equal(new Set(answers.map((one) => one.address)).size, 1);
   assert.equal(count(/ started$/), 1, log());
   assert.deepEqual(readdirSync(root).filter((name) => !/^[0-9a-f]{16}$/.test(name)), [], 'nothing half made is left');
@@ -41,7 +44,7 @@ test('many starts at once end with one host, which ends when nobody needs it', a
 
 test('a host outlives who started it, and Ctrl+C reaches its programs', async () => {
   const starter = fork(path.join(import.meta.dirname, 'starter.ts'), [root, String(options.idle), 'open', ...forever]);
-  const where = (await once(starter, 'message'))[0] as Where & { id: number };
+  const where = (await said(starter))[0] as Where & { id: number };
   starter.kill('SIGKILL');
   await once(starter, 'exit');
   await sleep(600);

@@ -166,11 +166,13 @@ export async function launch({ root = ROOT, source = SOURCE, node = process.exec
     });
     child.unref();
   };
-  for (const end = performance.now() + timeToStart; performance.now() < end; await sleep(25)) {
+  for (let end = performance.now() + timeToStart; performance.now() < end; await sleep(25)) {
     const where = whereIn(folder);
     if (!where) {
       if (existsSync(folder) && !takeAway(folder)) throw new Error(`${folder} is damaged and in use: end the programs in it, and start again`);
       await install(folder, source, node);
+      // Copying is not waiting: on a slow disk it alone can take as long.
+      end = performance.now() + timeToStart;
       continue;
     }
     const state = await ask(where);
