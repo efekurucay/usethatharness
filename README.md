@@ -220,6 +220,10 @@ Only `ok: true` offers the action. Use `ok: false` with reasons to explain a ref
 
 ### Project views
 
+In Electron, **Ctrl Shift E** toggles Files and Changes for the selected row's folder or the project. **Ctrl P** finds tracked and untracked files by name. Click to preview, double-click to keep a tab, or Ctrl/Cmd-click a terminal path such as `src/main.rs:12`. The file menu can also mention a path in the row's last active terminal. Changes compares the working tree with HEAD or the merge base with the upstream remote's default branch.
+
+Use **Ctrl F** to find or replace, **Ctrl G** for a line and **Ctrl S** to save. A dot marks unsaved text. If the disk changes, compare before choosing Reload or Keep mine. Private recovery drafts live in the window's user data. The editor limits text to 2 MiB and 20,000 characters per line. Folders show up to 5,000 entries. Source builds bundle CodeMirror locally with `npm --prefix desktop run editor` during start, tests and packaging.
+
 In a trusted checkout, add a dynamic list to the Electron rail with `$views`. By default, opening the section runs its argv in the project root. Set `refreshSeconds` to a whole number of at least 30 to run it at window startup and periodically while the window is visible, even with the section closed. Review the command before opening the workspace.
 
 Each interval starts when the request finishes. The window catches up once if overdue on return. A failed request shows an error in the section and keeps the last successful rows. For polling only while expanded, use `refresh` (positive seconds) instead. Specify at most one interval.

@@ -29,9 +29,13 @@ if (mac) {
 }
 rmSync(join(resources, 'default_app.asar'));
 mkdirSync(app);
-const own = ['index.html', 'style.css', 'package.json', 'package-lock.json', ...(mac ? ['host/screen.js'] : ['client', 'host'])];
+require('esbuild').buildSync({
+  absWorkingDir: __dirname, entryPoints: ['editor.js'], outfile: 'editor.bundle.js', bundle: true, format: 'esm', minify: true,
+});
+const own = ['index.html', 'style.css', 'package.json', 'package-lock.json', ...(mac ? ['host/screen.js', 'client/program.ts'] : ['client', 'host'])];
 const scripts = ['entry.cjs', 'main.cjs', 'browser.cjs', 'preload.cjs', 'panes.js', 'renderer.js', 'term.js', 'views.js', 'ask.js'];
-for (const name of [...own, ...scripts]) cpSync(join(__dirname, name), join(app, name), { recursive: true });
+for (const name of [...own, ...scripts, 'files.cjs', 'files.js', 'editor.bundle.js'])
+  cpSync(join(__dirname, name), join(app, name), { recursive: true });
 const foreign = new RegExp(
   `node-pty[\\\\/](?!package\\.json$|LICENSE$|lib$|lib[\\\\/]|prebuilds$|prebuilds[\\\\/]${process.platform}-${arch}(?:$|[\\\\/]))|\\.(pdb|map)$`,
 );

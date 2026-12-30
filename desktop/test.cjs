@@ -1,5 +1,5 @@
 const { spawnSync } = require('node:child_process');
-const { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdtempSync, readFileSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
@@ -33,11 +33,11 @@ function secondWindow() {
   });
 }
 
-function run() {
+async function run() {
   // Windows keeps Chromium profile files locked until Electron exits.
   const root = mkdtempSync(join(tmpdir(), 'uth-demo-'));
   try {
-    for (const mode of process.env.UTH_TEST_LAYOUT === '1' ? ['layout', 'restore'] : ['plain']) {
+    for (const mode of process.env.UTH_TEST_LAYOUT === '1' ? ['layout', 'restore'] : ['plain', 'recover']) {
       const result = spawnSync(require('electron'), [join(__dirname, 'smoke.cjs'), root], {
         env: { ...process.env, UTH_TEST_MODE: mode },
         stdio: 'inherit',
@@ -48,7 +48,7 @@ function run() {
       if (process.exitCode) break;
     }
   } finally {
-    rmSync(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
+    await require('node:fs/promises').rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
   }
 }
 
@@ -135,11 +135,10 @@ module.exports = async function checkRows({ root, js, until, wc, active, menu, h
   await js(`Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     window.clock = Date.now; Date.now = () => clock() + 31000;
     window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('focus'))`);
-  await until(() => js("document.querySelector('#views strong').textContent === 'Reviewed' && !document.querySelector('#views .needs')"));
+  await until(() => js("document.querySelector('#views [aria-current] strong')?.textContent === 'Reviewed' && !document.querySelector('#views .needs')"));
   await js('Date.now = clock; delete document.hidden');
   assert.equal(reads(), count + 1);
   assert(await js("document.querySelector('#views details').open && document.querySelector('#views details > p').hidden"));
-  assert.equal(await js("document.querySelector('#views [aria-current] strong').textContent"), 'Reviewed');
   assert.equal(await js("document.querySelector('#rail .scroll').scrollTop"), before);
   assert(await js("inputBefore === document.activeElement && inputBefore.closest('#terminal') !== null"));
   const more = join(root, 'more.json');
@@ -411,10 +410,11 @@ module.exports.looks = async function ({ win, root, js, until, delay }) {
       detail: ['Search', 'Accessibility', 'Language', 'Guide', 'Automation', 'Release', 'Guide'][i],
       status: { text, tone }, tags: [{ title: 'Status', text }, { title: 'Area', text }],
       facts: [{ title: 'Scope', text: 'Titles and descriptions' }, { title: 'Checks', text: '12 passed', state: 'done' }],
-      cwd: '.', actions: [{ title: 'Run checks', run: 'check' }],
+      cwd: i === 0 ? 'example' : '.', actions: [{ title: 'Run checks', run: 'check' }],
     };
   });
   win.setContentSize(1200, 860);
+  require('node:fs').mkdirSync(join(root, 'example'));
   writeFileSync(join(root, 'rows.json'), JSON.stringify({ rows }));
   await click('#close');
   await click('#views details > button');
@@ -461,4 +461,167 @@ module.exports.looks = async function ({ win, root, js, until, delay }) {
     await js(`import('./renderer.js').then(({term})=>term.write(${JSON.stringify('\x1b[2J\x1b[H$ check colors\r\n\r\n' + colors + '\x1b[0m\r\n$ ')}))`);
     await shot('terminal');
   }
+};
+
+module.exports.files = async function ({ win, root, js, until, delay, choose }) {
+  const assert = require('node:assert/strict');
+  const { dialog } = require('electron');
+  const { mkdirSync } = require('node:fs');
+  const cwd = join(root, 'example');
+  const git = (...args) => require('node:child_process').execFileSync('git',
+    ['-c', 'user.name=Test', '-c', 'user.email=test@example.org', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', ...args],
+    { cwd, stdio: 'pipe' });
+  const file = join(cwd, 'search.ts');
+  const source = [
+    "import { readIndex } from './index';", '', 'export function search(query: string) {',
+    '  const index = readIndex();', '  const words = query.trim().toLowerCase();', '',
+    '  return index.filter((item) => {', '    const title = item.title.toLowerCase();',
+    '    return title.includes(words);', '  });', '}', '',
+  ].join('\n');
+  git('init', '-b', 'main');
+  mkdirSync(join(cwd, 'docs'));
+  writeFileSync(file, source.replace('trim().', ''));
+  writeFileSync(join(cwd, 'index.ts'), 'export const readIndex = () => [];');
+  writeFileSync(join(cwd, 'README.md'), '# Search\n\n<script>alert(1)</script>\n\n![x](https://example.org/x)\n\n<iframe src="x"></iframe>');
+  git('add', '.');
+  git('commit', '-m', 'base');
+  writeFileSync(file, source);
+  writeFileSync(join(cwd, 'örnek test.ts'), 'search("test");');
+  const click = (selector) => js(`document.querySelector('${selector}').click()`);
+  const key = (code, shift = false) => js(`window.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,shiftKey:${shift},code:'Key${code}',bubbles:true}))`);
+  const row = (name) => '#file-list button[data-name="' + name + '"]';
+  const opened = (name) => until(() => js(`document.querySelector('.current')?.dataset.name === '${name}'`));
+  const editor = (expr) => js("import('./panes.js').then(({active})=>{const d=active.document,v=d.editor?.view;return " + expr + "})");
+  const replace = (text) => editor("v.dispatch({changes:{from:0,to:v.state.doc.length,insert:" + JSON.stringify(text) + "}})");
+  const shots = process.env.UTH_FILES_LOOK;
+  const shot = async (name) => {
+    await delay(350);
+    const contrast = await js("(() => {" +
+      "const editor = document.querySelector('.focused .cm-editor');" +
+      "function luminance(rgb){return rgb.match(/\\d+/g).slice(0,3).reduce((sum,n,i)=>{" +
+      "const v=n/255;return sum+[0.2126,0.7152,0.0722][i]*(v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4)},0)+0.05}" +
+      "const bg=luminance(getComputedStyle(document.body).backgroundColor);" +
+      "return Math.min(...[...editor.querySelectorAll('.cm-line span,.cm-lineNumbers')].map(el=>{" +
+      "const fg=luminance(getComputedStyle(el).color);return Math.max(fg,bg)/Math.min(fg,bg)}))})()");
+    console.log(name, 'minimum syntax contrast', contrast);
+    assert(contrast >= 4.5 && Number.isFinite(contrast));
+    if (!shots) return;
+    writeFileSync(join(shots, 'files-' + name + '.png'), (await win.webContents.capturePage()).toPNG());
+  };
+  await click('#views article[data-id=T-42] button');
+  await until(() => js("document.querySelector('#overview h1')?.textContent==='Improve search results'"));
+  await js("import('./node_modules/@xterm/xterm/lib/xterm.mjs').then(({Terminal})=>{" +
+    "const register=Terminal.prototype.registerLinkProvider;" +
+    "Terminal.prototype.registerLinkProvider=function(provider) { window.provider=provider; return register.call(this,provider) }})");
+  choose('Shell');
+  await click('#new');
+  await until(() => js("import('./panes.js').then(m=>m.active?.context?.rowId==='T-42' && !!m.active.id)"));
+  const terminal = await js("import('./panes.js').then(m=>m.active.name)");
+  await key('E', true);
+  await until(() => js("document.querySelector('#changes-count').textContent==='2'"));
+  await js("const f=document.getElementById('file-filter'); f.value='orne'; f.oninput()");
+  assert.equal(await js("document.querySelectorAll('#file-list button').length"), 0);
+  await js("f.value='Ör'; f.oninput()");
+  assert.equal(await js("document.querySelectorAll('#file-list button').length"), 1);
+  await js("f.value=''; f.oninput()");
+  await click(row('README.md'));
+  await opened('README.md');
+  await click('.file-bar button:nth-child(2)');
+  assert.equal(await js("document.querySelectorAll('.markdown script,.markdown img,.markdown iframe').length"), 0);
+  assert.equal(await js("document.querySelector('.markdown h1').textContent"), 'Search');
+  await click(row('search.ts'));
+  await opened('search.ts');
+  assert.equal(await js("document.querySelectorAll('.viewer').length"), 1);
+  await js(`document.querySelector('${row('search.ts')}').dispatchEvent(new MouseEvent('dblclick'))`);
+  await key('P');
+  await until(() => js("!!document.querySelector('#quick button')"));
+  await js("const q=document.querySelector('#quick input'); q.value='örts'; q.oninput()");
+  await click('#quick button');
+  await opened('örnek test.ts');
+  assert.equal(await js("document.querySelectorAll('.viewer').length"), 2);
+  await click(row('search.ts'));
+  await opened('search.ts');
+  await js("workspace.appearance({theme:'dark',fontSize:14})");
+  await until(() => js("getComputedStyle(document.querySelector('.focused .cm-editor')).fontSize==='14px'"));
+  await shot('dark');
+  const { ipcMain } = require('electron');
+  const input = new Promise((resolve) => ipcMain.once('input', (_event, _id, data) => resolve(data)));
+  choose('Mention in terminal');
+  await js("document.querySelector('#file-list [data-name=\"örnek test.ts\"]').dispatchEvent(new MouseEvent('contextmenu'))");
+  await opened(terminal);
+  assert.equal(await input, 'örnek test.ts');
+  await js("import('./panes.js').then(({term})=>new Promise(resolve=>term.write('\\r\\nsearch.ts:5',()=>{" +
+    "const b=term.buffer.active;window.provider.provideLinks(b.baseY+b.cursorY+1, links=>{" +
+    "links[0].activate({ctrlKey:true});resolve()})})))");
+  await opened('search.ts');
+  assert.equal(await editor('v.state.doc.lineAt(v.state.selection.main.head).number'), 5);
+  const press = (letter, shift = false) => editor("v.contentDOM.dispatchEvent(new KeyboardEvent('keydown',{" +
+    (process.platform === 'darwin' ? 'metaKey' : 'ctrlKey') + ":true,shiftKey:" + shift + ",key:'" + letter + "',bubbles:true,cancelable:true}))");
+  await press('f');
+  assert(await js("!!document.querySelector('.focused .cm-search input[name=replace]')"));
+  await click('.focused .cm-search button[name=close]');
+  await press('g');
+  await js("document.querySelector('.cm-goto-line input').value='4';document.querySelector('.cm-goto-line input').form.requestSubmit()");
+  await until(() => editor('v.state.doc.lineAt(v.state.selection.main.head).number===4'));
+  await press('/');
+  assert(await editor("v.state.doc.line(4).text.includes('//')"));
+  await press('z');
+  assert.equal(await editor('d.text'), source);
+  await press('z', true);
+  assert(await editor("v.state.doc.line(4).text.includes('//')"));
+  await press('z');
+  writeFileSync(file, source + '// agent');
+  await until(() => editor("d.text.endsWith('// agent')"));
+  await replace(source + '// local');
+  await editor('d.pending');
+  assert.equal(await js("workspace.files('restore').then(rows=>rows.length)"), 1);
+  writeFileSync(file, source);
+  await until(() => js("!!document.querySelector('.focused .disk:not([hidden])')"));
+  await click('.focused .disk button');
+  assert(await js("!!document.querySelector('.cm-mergeView')"));
+  await click('.focused .disk button:last-child');
+  await key('S');
+  await until(() => readFileSync(file, 'utf8').endsWith('// local'));
+  await until(() => js("workspace.files('restore').then(rows=>!rows.length)"));
+  await click('#changes-tab');
+  await click(row('search.ts'));
+  await until(() => js("!!document.querySelector('.focused .cm-changedLine')"));
+  await click('.focused .file-bar button:nth-child(2)');
+  await js("workspace.appearance({theme:'light',fontSize:13})");
+  await shot('light');
+  await click('.focused .file-bar button:nth-child(3)');
+  await shot('split');
+  await replace('unsaved');
+  let answer = 0, asked = 0;
+  dialog.showMessageBox = async (_win, options) => {
+    assert.deepEqual(options.buttons, ['Cancel', "Don't save", 'Save']);
+    asked++;
+    return { response: answer };
+  };
+  await click('.tab-button.current .close');
+  await until(() => asked === 1);
+  assert.equal(await editor('d.text'), 'unsaved');
+  await click('.tab-button[data-name="' + terminal + '"] .close');
+  await delay(100);
+  if (await js("document.getElementById('ask').open")) await js("document.querySelector('#ask form').requestSubmit()");
+  await until(() => asked === 2);
+  win.close();
+  await until(() => asked === 3);
+  await click('#commands');
+  await js("document.querySelector('#query').value='Open another project';document.querySelector('#query').dispatchEvent(new Event('input'))");
+  await click('#matches button');
+  await until(() => asked === 4);
+  await click('#overview .start button');
+  await until(() => asked === 5);
+  answer = 1;
+  await click('.tab-button.current .close');
+  await until(() => js("!document.querySelector('.tab-button.dirty')"));
+  assert(readFileSync(file, 'utf8').endsWith('// local'));
+  await click('#tree-tab');
+  await click(row('index.ts'));
+  await opened('index.ts');
+  await replace('before crash');
+  await editor('d.pending');
+  assert.equal(await js("workspace.files('restore').then(rows=>rows[0].text)"), 'before crash');
+  console.log('Row files, filter, preview, Markdown, quick open, conflict, draft, save, diff and closing PASS');
 };

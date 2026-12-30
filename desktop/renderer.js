@@ -1,5 +1,6 @@
 import {
   sessionPanes,
+  connectFiles,
   active,
   finishedPanes,
   snapshot,
@@ -185,7 +186,7 @@ function titleOf({ name, context }, tabs) {
   while (beside.has(title)) title = 'Shell ' + ++i;
   return title;
 }
-let drawn;
+let drawn, files;
 /** What stands where terminals would: what is known, and what can be started there. */
 function drawOverview() {
   const page = $('overview');
@@ -333,6 +334,7 @@ async function start(name, context, inputs) {
     layout();
     if (!inputs) return;
   }
+  if (files && context && !(await files.beforeAction(context))) return;
   return openPane(name, task.confirm ? 'confirmed' : 'open', undefined, context, inputs);
 }
 const folded = new Set();
@@ -537,7 +539,9 @@ function searchCommands() {
     const target = $(id);
     add(target.title, 'Window', () => target.click());
   }
-  add('Open another project…', 'Window', () => api.project().catch(fail));
+  add('Open another project…', 'Window', async () => {
+    if (!files || await files.guard()) await api.project().catch(fail);
+  });
   mark();
 }
 function mark() {
@@ -609,6 +613,8 @@ async function setupAppearance() {
     layout();
     if (!redraw) return;
     const options = terminalStyle(value, palette);
+    document.body.style.setProperty('--code-size', options.fontSize + 'px');
+    document.body.style.setProperty('--code-font', options.fontFamily);
     styleTerminals(options);
     $('sample').style.fontFamily = options.fontFamily;
     $('sample').style.fontSize = value.fontSize + 'px';
@@ -646,7 +652,12 @@ async function setupAppearance() {
 async function load() {
   if (api.appearance) await setupAppearance();
   if (api.view) {
-    rail = createRail({ api, enterSpace, openPage, openPane, shell, start, sessionPanes, focus, fail, changed: drawOverview });
+    rail = createRail({ api, enterSpace, openPage, openPane, shell, start, sessionPanes, focus, fail,
+      changed() {
+        drawOverview();
+        files?.select(rail.about()?.context ?? active?.context);
+      },
+    });
   }
   // Only the first list reply carries the requested layout and session.
   let starting = true, sessionsChanged = false;
@@ -697,6 +708,11 @@ async function load() {
     adds: ({ name, context }) => !!rail?.adds(context?.run ?? name),
     onEnd: ({ name, context }) => !!rail?.added(context?.run ?? name),
   });
+  if (api.files) {
+    const { createFiles } = await import('./files.js');
+    files = createFiles(data.root, fail, layout, () => rail.about()?.context);
+    connectFiles(files);
+  }
   if (data.initial.url) await go(data.initial.url).catch(fail);
   const { session, layout: layoutName } = data.initial;
   const saved = data.initial.saved;
@@ -759,6 +775,7 @@ async function load() {
   starting = false;
   window.onfocus = () => refresh().catch(fail);
   if (sessionsChanged) await refresh();
+  await files?.restore();
 }
 load().catch((e) => {
   console.error(e);

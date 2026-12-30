@@ -500,9 +500,27 @@ function createWorkspace(root, initial = {}) {
     for (const [key, page] of pages) page.layout({ ...rect, width: key === id ? rect.width : 0 });
   });
   invoke('browser', preview.act);
+  const askFile = async (message, buttons) => (await dialog.showMessageBox(win, {
+    message, buttons, cancelId: 0, defaultId: 0, type: 'question',
+  })).response;
+  const files = require('./files.cjs').workspaceFiles(cwd, directory, notify, system, askFile, require('electron').safeStorage);
+  invoke('files', files.request);
+  invoke('file-question', askFile);
+  let editing = false, checking = false;
+  listen('editing', (dirty) => { editing = dirty; });
+  listen('file-close', (allowed) => {
+    checking = false;
+    if (allowed && !editing) win.close();
+  });
+  win.once('closed', files.close);
   win.on('close', (event) => {
     if (asked) told(undefined, true);
     event.preventDefault();
+    if (editing && !wc.isCrashed()) {
+      if (!checking) notify({ type: 'file-close' });
+      checking = true;
+      return;
+    }
     if (closing || ([...clients.values()].some((c) => c.foreground) && !confirmStop('all window sessions'))) return;
     closing = true;
     // Keep the Node event loop alive through native PTY exit callbacks.

@@ -5,8 +5,11 @@
   "version": "0.1.0",
   "main": "entry.cjs",
   "scripts": {
+    "editor": "esbuild editor.js --bundle --format=esm --minify --outfile=editor.bundle.js",
+    "pretest": "npm run editor",
+    "prestart": "npm run editor",
     "start": "electron .",
-    "test": "node test.cjs",
+    "test": "node --test files.test.cjs && node test.cjs",
     "check": "tsc",
     "test:host": "node --test --test-concurrency=1 test/*.test.ts"
   },
@@ -22,8 +25,19 @@
     "node-pty": "1.1.0"
   },
   "devDependencies": {
-    "electron": "45.8.2",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/language-data": "6.5.2",
+    "@codemirror/merge": "6.13.0",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.5",
+    "@lezer/highlight": "1.2.5",
     "@types/node": "22.10.5",
+    "codemirror": "6.0.2",
+    "electron": "45.8.2",
+    "esbuild": "0.28.2",
+    "marked": "18.4.5",
     "typescript": "5.7.3"
   },
   "type": "module"

@@ -1,5 +1,9 @@
 const { contextBridge, ipcRenderer: ipc } = require('electron');
 contextBridge.exposeInMainWorld('workspace', {
+  files: (op, params) => ipc.invoke('files', op, params),
+  question: (message, buttons) => ipc.invoke('file-question', message, buttons),
+  editing: (dirty) => ipc.send('editing', dirty),
+  fileClose: (allowed) => ipc.send('file-close', allowed),
   appearance: (change) => ipc.invoke('appearance', change),
   project: () => ipc.invoke('project'),
   remove: (id) => ipc.invoke('remove', id),

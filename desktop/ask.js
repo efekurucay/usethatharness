@@ -76,7 +76,7 @@ export function confirmAction(title, check) {
 }
 
 /** Asks for what an action needs. Gives null when the person changes their mind. */
-export function ask(title, inputs) {
+export function ask(title, inputs, submit = 'Start') {
   const dialog = $('ask');
   const form = dialog.querySelector('form');
   const values = {};
@@ -121,7 +121,7 @@ export function ask(title, inputs) {
   const cancel = element('button', 'Cancel');
   cancel.type = 'button';
   const buttons = element('div');
-  buttons.append(cancel, element('button', 'Start'));
+  buttons.append(cancel, element('button', submit));
   form.replaceChildren(element('h2', title), ...fields, buttons);
   return new Promise((resolve) => {
     // Answered here and not by the event of closing, which can come when the next question is open already.

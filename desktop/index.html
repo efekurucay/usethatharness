@@ -18,6 +18,10 @@
       <symbol id="cross" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6" /></symbol>
       <symbol id="filter-icon" viewBox="0 0 24 24"><path d="M3 5h18M6 12h12M9 19h6" /></symbol>
       <symbol id="refresh-icon" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0 0 5m0-11v6h-6" /></symbol>
+      <symbol id="file-icon" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4"/></symbol>
+      <symbol id="folder-icon" viewBox="0 0 24 24"><path d="M2 5h8l2 3h10v12H2z"/></symbol>
+      <symbol id="source-icon" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+      <symbol id="image-icon" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5"/><circle cx="15" cy="8" r="1"/></symbol>
       <symbol id="side" viewBox="0 0 24 24">
         <rect x="2" y="4" width="20" height="16" rx="3" />
         <path d="M9 4v16" />
@@ -98,7 +102,7 @@
           <button role="tab" id="appearance-tab" aria-controls="appearance">Appearance</button>
         </div>
         <h1 id="place" hidden></h1>
-        <div id="tabs" role="tablist" aria-label="Terminals">
+        <div id="tabs" role="tablist" aria-label="Workspace tabs">
           <button id="about" class="tab-button" role="tab" title="Overview">Overview</button>
         </div>
         <button id="new" title="New tab">
@@ -109,6 +113,9 @@
         </button>
         <button id="toggle" title="Browser beside the terminal" aria-expanded="false">
           <svg class="icon" viewBox="0 0 24 24"><use href="#globe" /></svg>
+        </button>
+        <button id="files-toggle" hidden title="Files (Ctrl+Shift+E)" aria-controls="files" aria-expanded="false">
+          <svg class="icon" viewBox="0 0 24 24"><use href="#folder-icon" /></svg>
         </button>
       </header>
       <div id="appearance" aria-label="Appearance" role="tabpanel" hidden>
@@ -147,8 +154,26 @@
           </div>
         </div>
       </div>
-      <div id="terminal"></div>
-      <div id="overview" hidden></div>
+      <div id="work">
+        <div id="terminal"></div>
+        <div id="overview" hidden></div>
+        <div id="files-split" hidden role="separator" aria-label="Files width" aria-orientation="vertical" tabindex="0"></div>
+        <div id="files" hidden>
+          <div role="tablist" aria-label="Project files">
+            <button id="tree-tab" role="tab" aria-selected="true">Files</button>
+            <button id="changes-tab" role="tab" aria-selected="false">Changes <span id="changes-count">0</span></button>
+            <button id="file-menu" title="File menu">···</button>
+          </div>
+          <div id="file-tools">
+            <input id="file-filter" type="search" placeholder="Filter files" aria-label="Filter files" />
+            <label><input type="checkbox" id="ignored" /> Show ignored</label>
+          </div>
+          <select id="file-base" hidden aria-label="Compare changes">
+            <option>Working tree</option><option>Since the branch started</option>
+          </select>
+          <div id="file-list" role="tree" aria-label="Files"></div>
+        </div>
+      </div>
       <footer hidden><span id="state" role="status"></span></footer>
     </main>
     <div
@@ -198,6 +223,7 @@
         </div>
       </div>
     </section>
+    <dialog id="quick" aria-label="Open file"><input type="search" aria-label="File name" placeholder="Open file by name" /><div></div></dialog>
     <dialog id="ask"><form method="dialog"></form></dialog>
     <dialog id="palette" aria-label="Workspace commands">
       <input

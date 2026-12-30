@@ -5,6 +5,20 @@ const api = window.workspace;
 const $ = (id) => document.getElementById(id);
 const host = $('terminal');
 const pages = new Map();
+let files;
+export function connectFiles(controller) {
+  files = controller;
+}
+export function fileTab(document) {
+  const tab = newTab();
+  tab.root.dataset.file = '';
+  const el = element('div', 'viewer');
+  tab.root.append(el);
+  const pane = { tab, el, document, name: document.name, context: document.context, title: document.name.split('/').pop() };
+  tab.first = tab.last = pane;
+  tab.button.ondblclick = () => document.keep();
+  return pane;
+}
 export function openPage(view, row) {
   const page = JSON.stringify([view, row.id]);
   let pane = pages.get(page);
@@ -49,6 +63,7 @@ function leave() {
   active.el.classList.remove('focused');
   active.tab.root.hidden = true;
   active.tab.button.classList.remove('current');
+  active.tab.button.ariaSelected = 'false';
   active = term = null;
 }
 /** Shows what was used last of these, or what is known of them. */
@@ -66,6 +81,7 @@ export function overview(key = space) {
   host.hidden = true;
   $('overview').hidden = false;
   $('about').classList.add('current');
+  $('about').ariaSelected = 'true';
   report('');
   layout();
   onOverview(key);
@@ -103,15 +119,17 @@ export function focus(pane, keyboard = true) {
   host.hidden = false;
   $('overview').hidden = true;
   $('about').classList.remove('current');
+  $('about').ariaSelected = 'false';
   space = spaceOf(pane);
   const { tab } = pane;
   tab.last = pane;
   pane.used = ++uses;
   tab.root.hidden = false;
   tab.button.classList.add('current');
+  tab.button.ariaSelected = 'true';
   tab.button.dataset.name = pane.name;
   tab.label.textContent = tab.button.title = pane.title ??= pane.page ? pane.name : titleOf(pane, tabs);
-  tab.mark.replaceChildren(icon(markOf(pane.context?.run ?? pane.name)));
+  tab.mark.replaceChildren(icon(pane.document ? 'file-icon' : markOf(pane.context?.run ?? pane.name)));
   arrange();
   lastIn.set(space, pane);
   tab.button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -120,6 +138,7 @@ export function focus(pane, keyboard = true) {
   if (hosted && pane.id) api.look(pane.id);
   layout();
   if (keyboard) term?.focus();
+  if (keyboard) pane.document?.editor?.focus();
   onFocus(pane);
 }
 function newTab() {
@@ -155,10 +174,11 @@ function newTab() {
   $('tabs').append(button);
   return tab;
 }
-const inTab = (tab) => [...panes.values()].filter((pane) => pane.tab === tab);
+const inTab = (tab) => tab.last?.document ? [tab.last] : [...panes.values()].filter((pane) => pane.tab === tab);
 async function tabMenu(tab, end) {
   const pane = tab.last;
   focus(pane);
+  if (pane.document) return files.menu(pane.name, pane.document.context, end);
   // It can have ended, or another can be in front, by the time something is chosen.
   const press = (id) => () => {
     if (panes.get(pane.id) !== pane) return;
@@ -235,7 +255,7 @@ export function snapshot(browser) {
     }
   }
   for (const tab of host.children) {
-    if (!tab.hasAttribute('data-page')) visit(tab.firstElementChild, { place: 'tab' });
+    if (!tab.hasAttribute('data-page') && !tab.hasAttribute('data-file')) visit(tab.firstElementChild, { place: 'tab' });
   }
   if (new Set(steps.map((p) => p.name)).size !== steps.length)
     throw Error('Close duplicate terminal names before saving.');
@@ -256,7 +276,7 @@ async function open(name, mode, direction, context, inputs) {
   // What ended under this name gives way to what starts.
   const over = [...panes.values()].find((p) => p.name === name);
   if (over && !direction) remove(over);
-  const target = direction && !active?.page && active;
+  const target = direction && active?.term && active;
   if (target && (direction === 'right' ? target.el.clientWidth < 320 : target.el.clientHeight < 160)) {
     throw Error('Expand the terminal before splitting.');
   }
@@ -283,6 +303,7 @@ async function open(name, mode, direction, context, inputs) {
       },
     });
     Object.assign(pane, { term: terminal, fit });
+    files?.links(pane);
     fit.fit();
     el.onpointerdown = () => focus(pane, false);
     el.onfocusin = () => {
@@ -301,14 +322,15 @@ async function open(name, mode, direction, context, inputs) {
   await refresh();
   return pane;
 }
-function remove(pane) {
+export function remove(pane) {
   const { el, tab } = pane;
   const from = spaceOf(pane);
   const front = active === pane;
   if (pane.page) {
     api.page(pane.page);
     pages.delete(pane.page);
-  } else panes.delete(pane.id);
+  } else if (pane.document) pane.document.dispose();
+  else panes.delete(pane.id);
   pane.term?.dispose();
   tab.root.classList.remove('zoom');
   let next;
@@ -325,7 +347,7 @@ function remove(pane) {
     if (tab.last === pane) tab.last = next;
   }
   // What was used before it.
-  next ??= [...panes.values()].filter((p) => spaceOf(p) === from).sort((a, b) => b.used - a.used)[0];
+  next ??= [...tabs].map((t) => t.last).filter((p) => p && spaceOf(p) === from).sort((a, b) => b.used - a.used)[0];
   if (lastIn.get(from) === pane) {
     if (next) lastIn.set(from, next);
     else lastIn.delete(from);
@@ -350,13 +372,17 @@ function rests({ term, name, context }) {
 /** Closing ends what runs. The window itself can be closed and everything goes on. */
 export async function closePanes(list) {
   if (pending) return;
-  const busy = list.filter((p) => !p.page && !p.done && !rests(p));
+  const busy = list.filter((p) => p.term && !p.done && !rests(p));
   // Without a host the main process asks for each.
   if (busy.length && !direct) {
     const what = busy.length > 1 ? busy.length + ' terminals' : busy[0].title;
     if (!(await sure('Close ' + what + '?', 'What runs in it is stopped. To keep it running, close the window instead.', 'Close')))
       return layout();
   }
+  if (files && !(await files.beforeClose(list))) return;
+  for (const pane of list) if (pane.document) remove(pane);
+  list = list.filter((p) => !p.document);
+  if (!list.length) return;
   const gone = [];
   try {
     for (const pane of list) {
@@ -426,6 +452,15 @@ export function setup(options) {
   ({ refresh, layout, direct, hosted, report, titleOf, stateOf, again, onFocus, onOverview, onEnd, adds } = options);
   onError = options.fail;
   $('about').onclick = () => overview();
+  $('tabs').onkeydown = (event) => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    const visible = [...$('tabs').children].filter((tab) => !tab.hidden);
+    const index = visible.indexOf(event.target.closest('[role=tab]'));
+    const next = visible[(index + (event.key === 'ArrowLeft' ? -1 : 1) + visible.length) % visible.length];
+    event.preventDefault();
+    next.click();
+    next.focus();
+  };
   const mac = navigator.platform.startsWith('Mac');
   const prefix = mac ? '⌘' : 'Ctrl+Alt+';
   function bind(id, shortcut, action) {

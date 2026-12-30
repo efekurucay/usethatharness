@@ -1308,3 +1308,140 @@ main header:has(#settings-tabs:not([hidden])) :is(#place, #tabs, #new),
 @keyframes blink {
   50% { opacity: 0; }
 }
+
+/* Files beside the current space */
+#work, .viewer, .file-body, #files {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.preferences :is(#work, #files-toggle), .paged :is(#files-toggle, #files, #files-split) {
+  display: none;
+}
+#work > :is(#terminal, #overview) { min-width: 0; }
+#files-split {
+  flex: none;
+  width: 5px;
+  border-right: 1px solid var(--line);
+  cursor: col-resize;
+}
+#files-split:is(:hover,:focus-visible) { background: var(--accent); }
+#files {
+  flex: none;
+  flex-direction: column;
+  max-width: 55%;
+  background: var(--chrome);
+}
+#files [role=tablist], .file-bar, .disk {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+}
+#files [role=tablist] button { padding-inline: 10px; }
+#file-menu { margin-left: auto; }
+#files-toggle[aria-expanded=true], #files [role=tab][aria-selected=true], .file-bar button[aria-pressed=true] {
+  background: var(--chosen);
+  color: var(--text);
+}
+#changes-count, #files small, #files p, .repo span, #file-tools label, .file-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+#files p { margin: 8px 14px; }
+#file-tools { display: grid; gap: 8px; padding: 10px 12px 6px; }
+#file-tools label { display: flex; gap: 6px; align-items: center; }
+#ignored { flex: none; margin: 0; accent-color: var(--accent); }
+#file-filter, #file-base {
+  border-radius: 6px;
+  border: 1px solid var(--edge);
+  font: inherit;
+  color: var(--text);
+  background: var(--deep);
+  padding: 5px 8px;
+  min-width: 0;
+}
+#file-base { margin: 10px; }
+#file-list { overflow: auto; padding: 0 6px 12px; scrollbar-width: thin; flex: 1; }
+#file-list button, #quick button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 6px;
+  color: var(--text);
+  white-space: nowrap;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 28px;
+}
+.compact #file-list button { height: 23px; }
+#file-list button span, .file-bar button:first-child, #quick button {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  margin-right: auto;
+}
+#file-list button[aria-expanded]::before { content: '›'; color: var(--muted); }
+#file-list button[aria-expanded=true]::before { transform: rotate(90deg); }
+#file-list button[aria-selected=true] { background: var(--highlight); }
+.file-more { visibility: hidden; font-style: normal; color: var(--soft); padding: 2px 3px; }
+#file-list button:is(:hover,:focus-visible) .file-more { visibility: visible; }
+.file-more:hover { background: var(--edge); border-radius: 4px; }
+#file-list .icon { width: 15px; height: 15px; flex: none; color: var(--muted); }
+#file-list .source-icon { margin-left: 12px; }
+#file-list .file-icon { margin-left: 12px; color: var(--works); }
+#file-list .image-icon { margin-left: 12px; color: var(--review); }
+#file-list b { font-size: 11px; font-weight: 600; }
+#file-list [data-git=M] { color: var(--waits); }
+#file-list :is([data-git=U], [data-git=A], .added) { color: var(--done); }
+#file-list :is([data-git=D], .removed) { color: var(--wrong); }
+.repo { display: flex; gap: 10px; padding: 10px 8px 5px; font-weight: 600; overflow-wrap: anywhere; }
+.repo span { font-weight: 400; }
+#quick { width: min(560px, 85vw); }
+#quick input { width: 100%; padding: 14px; border-bottom: 1px solid var(--line); }
+#quick > div { max-height: 55vh; overflow: auto; padding: 6px; }
+#quick button.selected { background: var(--chosen); }
+.transient span { font-style: italic; }
+.dirty span::after { content: ' ●'; color: var(--accent); font-size: 10px; }
+.viewer { flex-direction: column; }
+.file-bar { overflow-x: auto; scrollbar-width: thin; flex: none; }
+.file-bar button { white-space: nowrap; }
+.file-bar button:first-child { flex: 0 1 auto; min-width: 60px; color: var(--soft); }
+.disk { background: var(--raised); color: var(--waits); flex-wrap: wrap; }
+.disk button { color: var(--text); }
+.file-note { padding: 8px 16px; }
+.file-body { overflow: auto; display: block; }
+.file-body > img { display: block; max-width: 100%; max-height: 100%; margin: auto; }
+.markdown { padding: 12px 6%; line-height: 1.6; font-size: var(--code-size); overflow-wrap: anywhere; }
+.markdown a { color: var(--accent); }
+.markdown pre { background: var(--chrome); padding: 14px; border-radius: 8px; overflow: auto; }
+.viewer .cm-editor {
+  height: 100%;
+  font-size: var(--code-size);
+  color: var(--text);
+  outline: none;
+}
+.viewer .cm-editor .cm-scroller { font-family: var(--code-font); line-height: 1.55; scrollbar-width: thin; }
+.viewer .cm-editor .cm-content { caret-color: var(--text); }
+.viewer .cm-editor .cm-cursor { border-color: var(--text); }
+.viewer .cm-editor .cm-gutters { background: var(--terminal); color: var(--muted); border: none; padding-right: 10px; }
+.viewer .cm-editor :is(.cm-activeLine, .cm-activeLineGutter) { background: var(--highlight); }
+.viewer .cm-editor .cm-panels { background: var(--chrome); color: var(--text); border-color: var(--edge); }
+.viewer .cm-editor form { flex-wrap: wrap; }
+.viewer .cm-editor form input { flex: none; }
+.viewer .cm-editor .cm-searchMatch { background: color-mix(in srgb, var(--waits) 20%, var(--terminal)); }
+.viewer .cm-editor .cm-searchMatch-selected { outline: 1px solid var(--waits); }
+.viewer .cm-editor .cm-matchingBracket { color: var(--text); background: var(--chosen); outline: 1px solid var(--accent); }
+.viewer .cm-editor :is(.cm-textfield,.cm-button) { color: var(--text); background: var(--raised); border: 1px solid var(--edge); }
+.viewer .cm-editor .cm-selectionBackground, .viewer .cm-editor.cm-focused .cm-selectionBackground {
+  background: color-mix(in srgb, var(--accent) 25%, var(--terminal));
+}
+.viewer .cm-mergeView { height: 100%; overflow: auto; }
+.viewer .cm-mergeView .cm-editor { height: auto; }
+.viewer .cm-mergeView .cm-gutters { padding-right: 2px; }
+.viewer .cm-mergeView .cm-foldGutter { display: none; }
+.viewer .cm-mergeViewEditor + .cm-mergeViewEditor { border-left: 1px solid var(--edge); }
+.viewer .cm-editor .cm-deletedChunk, .viewer .cm-merge-a .cm-changedLine { background: color-mix(in srgb, var(--wrong) 10%, var(--terminal)); }
+.viewer .cm-merge-b .cm-changedLine { background: color-mix(in srgb, var(--done) 10%, var(--terminal)); }

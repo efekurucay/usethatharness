@@ -30,6 +30,7 @@ async function until(fn) {
   throw Error('Timed out: ' + fn);
 }
 const restoring = process.env.UTH_TEST_MODE === 'restore';
+const recovering = process.env.UTH_TEST_MODE === 'recover';
 const preset = process.env.UTH_TEST_LAYOUT === '1';
 const direct = process.platform === 'win32' || process.env.UTH_DIRECT_PTY === '1';
 const hosted = process.platform === 'win32' && process.env.UTH_DIRECT_PTY !== '1';
@@ -38,6 +39,22 @@ let approve = false;
 dialog.showMessageBoxSync = () => (approve ? 1 : 0);
 let win, rowSession, offered, choice, offeredPoint;
 async function run() {
+  if (recovering) {
+    app.on('window-all-closed', () => {});
+    dialog.showMessageBox = async () => ({ response: 2 });
+    win = require('./main.cjs').createWorkspace(root);
+    const js = (code) => win.webContents.executeJavaScript(code);
+    await new Promise((resolve) => win.webContents.once('did-finish-load', resolve));
+    await until(() => js("document.querySelector('.tab-button.current.dirty')?.dataset.name==='index.ts'"));
+    assert.equal(await js("document.querySelector('.focused .cm-content').innerText.trim()"), 'before crash');
+    assert.equal(await js("document.querySelector('#files').hidden"), false);
+    const closed = new Promise((resolve) => win.once('closed', resolve));
+    win.close();
+    await closed;
+    assert.equal(readFileSync(join(root, 'example', 'index.ts'), 'utf8'), 'before crash');
+    console.log('Recovered after renderer termination and saved on close PASS');
+    return;
+  }
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + server.address().port + '/';
   if (!restoring) writeFileSync(join(root, 'appearance.json'), '{bad');
@@ -575,8 +592,16 @@ async function run() {
   console.log('Queued shell tabs PASS');
   await require('./test.cjs').filters({ root, js, until, wc });
   if (preset) await js('workspace.appearance(' + JSON.stringify(require('./test.cjs').chosen) + ')');
-  else await require('./test.cjs').looks({ win, root, js, until, delay });
+  else {
+    await require('./test.cjs').looks({ win, root, js, until, delay });
+    await require('./test.cjs').files({ win, root, js, until, delay, choose: (label) => { choice = label; } });
+  }
   assert.deepEqual(errors, []);
+  if (!preset) {
+    const gone = new Promise((resolve) => wc.once('render-process-gone', resolve));
+    wc.forcefullyCrashRenderer();
+    await gone;
+  }
   const closed = new Promise((resolve) => win.once('closed', resolve));
   win.close();
   await closed;

@@ -242,6 +242,25 @@ fn project_path(root: &Path, value: &str) -> Result<std::path::PathBuf> {
     Ok(path)
 }
 
+#[test]
+fn row_file_roots_stay_in_project() {
+    let root = resolved(&env::temp_dir())
+        .unwrap()
+        .join(format!("uth-files-{}", std::process::id()));
+    let folder = root.join("iş alanı");
+    fs::create_dir_all(&folder).unwrap();
+    assert_eq!(directory(&root, Some("iş alanı")).unwrap(), folder);
+    for name in ["../", "/outside", "iş alanı/../../"] {
+        assert!(directory(&root, Some(name)).is_err());
+    }
+    #[cfg(windows)]
+    for name in [r"\\server\folder", r"\\?\C:\", r"\\.\NUL", "C:relative"] {
+        assert!(directory(&root, Some(name)).is_err());
+    }
+    fs::remove_dir(folder).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
 fn namespace(dir: &Path) -> String {
     // Keep user sessions and sibling checkouts out of the target namespace.
     format!(
