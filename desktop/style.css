@@ -643,6 +643,24 @@ kbd {
   color: var(--accent);
   flex: none;
 }
+#rail .scroll {
+  overflow-anchor: none;
+}
+#attention article button:first-child {
+  display: block;
+  height: auto;
+  padding: 6px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#attention article small {
+  display: block;
+  color: var(--muted);
+}
+#attention article button + button {
+  width: auto;
+  background: #242a38;
+}
 #attention button {
   width: 100%;
   justify-content: space-between;
@@ -657,6 +675,9 @@ kbd {
   padding: 9px 8px;
   border-top: 1px solid var(--line);
   overflow-wrap: anywhere;
+}
+#views article[aria-current] {
+  box-shadow: inset 2px 0 var(--accent);
 }
 #views strong {
   font-weight: 550;

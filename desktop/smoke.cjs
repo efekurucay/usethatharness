@@ -56,28 +56,21 @@ async function run() {
     JSON.stringify({
       $app: preset ? brand : undefined,
       $views: {
-        tickets: {
-          title: 'Tickets',
+        items: {
+          title: 'Items',
+          refreshSeconds: 30,
           add: 'create',
           argv: [
             'node',
             '-e',
-            "const made=require('fs').existsSync('made');console.log(" +
-              JSON.stringify(
-                JSON.stringify({
-                  rows: [
-                    {
-                      id: 'TV-1',
-                      title: '<b>Ticket</b>',
-                      detail: '<img src=x>',
-                      cwd: 'app folder',
-                      actions: [{ title: 'Run', run: 'extra' }],
-                    },
-                  ],
-                }),
-              ) +
-              ".replace('<b>Ticket</b>', made ? 'Created' : '<b>Ticket</b>'))",
+            "const fs=require('fs');fs.appendFileSync('reads','x');" +
+              "const rows=fs.readFileSync('rows.json','utf8');" +
+              "process.stdout.write(fs.existsSync('made')?rows.replace('<b>Item</b>','Created'):rows)",
           ],
+        },
+        more: {
+          title: 'More',
+          argv: ['node', '-e', "process.stdout.write(require('fs').readFileSync('more.json'))"],
         },
       },
       $panels: [{ title: 'Build <local>', actions: ['watch', 'check'] }],
@@ -104,6 +97,19 @@ async function run() {
       check: { description: 'Short job', argv: ['node', '-e', 'console.log("COMPLETE");process.exit(7)'] },
     }),
   );
+  writeFileSync(join(root, 'rows.json'), JSON.stringify({
+    rows: [
+      {
+        id: 'TV-1',
+        title: '<b>Item</b>',
+        detail: '<img src=x>',
+        needs: 'Review <output>',
+        cwd: 'app folder',
+        actions: [{ title: 'Run', run: 'extra' }],
+      },
+      ...Array.from({ length: 30 }, (_, i) => ({ id: String(i), title: 'Build ' + i })),
+    ],
+  }));
   if (!direct && !restoring) call('open', 'watch');
   process.argv.splice(
     2,
@@ -419,9 +425,11 @@ async function run() {
   await until(async () => (await read()).includes('ack-11'));
   console.log('Nested splits, focus, isolation and resize OK');
   assert.equal(readFileSync(join(root, 'app folder', 'runs'), 'utf8'), 'x', 'watch must start only once');
-  assert.equal(await js("document.querySelectorAll('#views article').length"), 0);
-  await js("document.querySelector('#views summary').click()");
-  await until(() => js("document.querySelector('#views strong')?.textContent === '<b>Ticket</b>'"));
+  await until(() => js("!!document.querySelector('#attention article')"));
+  assert(await js("!document.querySelector('#views details').open && document.querySelector('#views details:last-child > p').hidden"));
+  await js("document.querySelector('#attention article button').click()");
+  assert(await js("document.querySelector('#views details').open"));
+  await until(() => js("document.querySelector('#views strong')?.textContent === '<b>Item</b>'"));
   assert.equal(await js("document.querySelectorAll('#views img,#views b').length"), 0);
   await js("document.querySelector('#views details > button:last-child').click()");
   await js("document.querySelector('#ask form').requestSubmit()");
@@ -433,14 +441,16 @@ async function run() {
   await until(async () => (await focused('create')) && (await read()).includes('made K 1,b,two  spaces'));
   if (!direct) {
     await until(async () => (await read()).includes('Press Enter'));
-    assert.equal(await js("document.querySelector('#views strong').textContent"), '<b>Ticket</b>');
+    assert.equal(await js("document.querySelector('#views strong').textContent"), '<b>Item</b>');
     await js("import('./panes.js').then(m=>workspace.input(m.active.id,'\\r'))");
   }
   await until(() => js("document.querySelector('#views strong')?.textContent === 'Created'"));
   console.log('Action form PASS');
-  rowSession = JSON.parse(call('view', 'tickets')).rows[0].actions[0].session;
-  await js("document.querySelector('#views article button').click()");
-  await until(async () => (await focused(rowSession)) && (await read()).includes('app folder'));
+  rowSession = JSON.parse(call('view', 'items')).rows[0].actions[0].session;
+  await require('./test.cjs')({
+    root, js, until, wc,
+    active: async () => (await focused(rowSession)) && (await read()).includes('app folder'),
+  });
   const state = (name, state) =>
     wc.send('workspace-event', { type: 'session', name, state, message: '<img src=x>' });
   state('watch', 'done');

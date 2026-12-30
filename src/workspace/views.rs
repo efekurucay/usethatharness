@@ -10,6 +10,12 @@ use std::{
 };
 use tokio::io::AsyncReadExt;
 
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct View {
@@ -17,6 +23,13 @@ pub(super) struct View {
     argv: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     refresh: Option<u32>,
+    #[serde(
+        rename = "refreshSeconds",
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    refresh_seconds: Option<u32>,
     /// The action that adds a row.
     #[serde(skip_serializing_if = "Option::is_none")]
     add: Option<String>,
@@ -32,6 +45,7 @@ impl View {
                     .first()
                     .is_some_and(|a| !a.trim().is_empty() && !a.starts_with('-'))
                 && self.refresh.is_none_or(|s| s > 0)
+                && self.refresh_seconds.is_none_or(|s| s >= 30 && self.refresh.is_none())
                 && self.add.as_ref().is_none_or(|a| actions.contains_key(a)),
             "Invalid view: {name}"
         );
@@ -52,6 +66,8 @@ struct Row {
     title: String,
     #[serde(default)]
     detail: String,
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    needs: Option<String>,
     #[serde(default)]
     state: Option<State>,
     #[serde(default)]
@@ -120,6 +136,12 @@ pub(super) fn read(dir: &Path, project: &Manifest, name: &str) -> Result<Output>
                 && !row.title.trim().is_empty(),
             "Invalid or duplicate view row"
         );
+        if let Some(text) = &row.needs {
+            ensure!(
+                !text.trim().is_empty() && text.len() <= 256 && !text.chars().any(char::is_control),
+                "Invalid view row needs"
+            );
+        }
         if let Some(cwd) = &row.cwd
             && dirs.insert(cwd)
         {

@@ -2573,30 +2573,68 @@ fn workspace_verify_layout_never_passes_unchecked_actions_or_just_shells() {
 }
 
 #[test]
+fn workspace_view_refresh_and_needs() {
+    let c = Case::new("view-refresh");
+    let node = node_path();
+    let manifest = c.0.join("uth.workspace.json");
+    let configure = |seconds: Value| {
+        let view = serde_json::json!({
+            "title":"Builds", "refreshSeconds":seconds,
+            "argv":[node,"-e","process.stdout.write(require('fs').readFileSync('rows.json'))"]
+        });
+        fs::write(&manifest, serde_json::json!({"$views":{"builds":view}}).to_string()).unwrap();
+    };
+    let list = ["workspace", "list"];
+    for seconds in [Value::Null, 29.into(), "30".into(), 30.5.into(), (-1).into()] {
+        configure(seconds);
+        assert!(!c.cmd().args(list).output().unwrap().status.success());
+    }
+    configure(30.into());
+    assert_eq!(c.call(&list)["views"]["builds"]["refreshSeconds"], 30);
+    let write = |needs: Value| {
+        let data = serde_json::json!({"rows":[{"id":"a","title":"Build","needs":needs}]});
+        fs::write(c.0.join("rows.json"), data.to_string()).unwrap();
+    };
+    let view = ["workspace", "view", "builds"];
+    for needs in [
+        Value::Null,
+        true.into(),
+        " ".into(),
+        "a\nb".into(),
+        "x".repeat(257).into(),
+    ] {
+        write(needs);
+        assert!(!c.cmd().args(view).output().unwrap().status.success());
+    }
+    write("x".repeat(256).into());
+    assert_eq!(c.call(&view)["rows"][0]["needs"], "x".repeat(256));
+}
+
+#[test]
 fn workspace_view_checks_rows_and_rereads_before_launch() {
     let c = Case::new("view");
     let node = node_path();
-    fs::create_dir(c.0.join("ticket one")).unwrap();
+    fs::create_dir(c.0.join("item one")).unwrap();
     let file = c.0.join("rows.json");
     let manifest = serde_json::json!({
-      "$views":{"tickets":{"title":"Tickets","argv":[node,"-e","const fs=require('fs');fs.writeFileSync('loaded','');process.stdout.write(fs.readFileSync('rows.json'))"],"refresh":30}},
+      "$views":{"items":{"title":"Items","argv":[node,"-e","const fs=require('fs');fs.writeFileSync('loaded','');process.stdout.write(fs.readFileSync('rows.json'))"],"refresh":30}},
       "agent":{"description":"record","argv":[node,"-e","require('fs').writeFileSync('ran','yes')"]},
       "other":{"description":"not allowed","argv":[node,"-e","process.exit(0)"]}
     });
     fs::write(c.0.join("uth.workspace.json"), manifest.to_string()).unwrap();
     let list = c.call(&["workspace", "list"]);
-    assert_eq!(list["views"]["tickets"]["refresh"], 30);
+    assert_eq!(list["views"]["items"]["refresh"], 30);
     assert!(!c.0.join("loaded").exists());
-    let row = serde_json::json!({"title":"<b>ticket</b>","id":"TV-1","cwd":"ticket one","state":"working","actions":[{"title":"Open","run":"agent"}]});
+    let row = serde_json::json!({"title":"<b>item</b>","id":"TV-1","cwd":"item one","state":"working","actions":[{"title":"Open","run":"agent"}]});
     let mut another = row.clone();
     another["id"] = "TV-2".into();
     fs::write(&file, serde_json::json!({"rows":[row,another]}).to_string()).unwrap();
-    let output = c.call(&["workspace", "view", "tickets"]);
+    let output = c.call(&["workspace", "view", "items"]);
     assert_ne!(
         output["rows"][0]["actions"][0]["session"],
         output["rows"][1]["actions"][0]["session"]
     );
-    assert_eq!(output, c.call(&["workspace", "view", "tickets"]));
+    assert_eq!(output, c.call(&["workspace", "view", "items"]));
     let run = |name: &str| {
         c.cmd()
             .args([
@@ -2604,7 +2642,7 @@ fn workspace_view_checks_rows_and_rereads_before_launch() {
                 "run",
                 name,
                 "--view",
-                "tickets",
+                "items",
                 "--row",
                 "TV-1",
             ])
@@ -2623,17 +2661,17 @@ fn workspace_view_checks_rows_and_rereads_before_launch() {
         fs::write(&file, bad.to_string()).unwrap();
         assert!(
             !c.cmd()
-                .args(["workspace", "view", "tickets"])
+                .args(["workspace", "view", "items"])
                 .output()
                 .unwrap()
                 .status
                 .success()
         );
     }
-    assert!(!c.0.join("ticket one/ran").exists());
+    assert!(!c.0.join("item one/ran").exists());
     fs::write(&file, serde_json::json!({"rows":[row]}).to_string()).unwrap();
     assert!(run("agent").status.success());
-    assert!(c.0.join("ticket one/ran").exists());
+    assert!(c.0.join("item one/ran").exists());
     assert!(!c.0.join("ran").exists());
 }
 

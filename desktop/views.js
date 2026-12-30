@@ -52,7 +52,7 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail }) 
     const urgent = [...sessions.values()].filter(
       (s) => s.state === 'blocked' || (!s.seen && ['done', 'error'].includes(s.state)),
     );
-    if (urgent.length) attention.append(element('h3', 'Needs you'));
+    let count = urgent.length;
     for (const s of urgent) {
       const button = element('button');
       button.title = s.message || s.name;
@@ -61,6 +61,30 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail }) 
       button.onclick = () => visit(s.name);
       attention.append(button);
     }
+    for (const [group, { items }] of rows) {
+      for (const { row, card } of items) {
+        if (!row.needs) continue;
+        count++;
+        const entry = element('article');
+        const show = element('button');
+        show.append(element('strong', row.title), element('small', row.needs));
+        show.onclick = () => {
+          group.open = true;
+          group.querySelector('[aria-current]')?.removeAttribute('aria-current');
+          card.setAttribute('aria-current', 'true');
+          card.scrollIntoView({ block: 'nearest' });
+        };
+        entry.append(show);
+        const first = card.querySelector('button');
+        if (first) {
+          const run = element('button', first.textContent);
+          run.onclick = first.onclick;
+          entry.append(run);
+        }
+        attention.append(entry);
+      }
+    }
+    if (count) attention.prepend(element('h3', 'Needs you (' + count + ')'));
     for (const line of $('sessions').children) {
       const s = sessions.get(line.dataset.name);
       let tag = line.querySelector('small');
@@ -111,12 +135,14 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail }) 
     }
   }
   const loaders = new Map();
-  function addView(name, view, actions) {
+  function addView(name, view, actions, needed) {
     const group = element('details');
     const heading = element('summary', view.title);
     const list = element('div');
     const reload = element('button', 'Refresh');
-    group.append(heading, list, reload);
+    const error = element('p', 'View unavailable. Check the project command.');
+    error.hidden = true;
+    group.append(heading, list, error, reload);
     if (view.add) {
       const add = element('button', actions[view.add].description);
       add.onclick = () =>
@@ -125,10 +151,22 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail }) 
     }
     loaders.set(group, load);
     $('views').append(group);
-    let timer, pending = false;
+    const interval = (view.refreshSeconds || 0) * 1000;
+    let timer, due, pending = false;
+    function resume() {
+      if (interval) clearTimeout(timer);
+      if (document.hidden || reload.disabled) return;
+      if (!interval) {
+        if (needed) load();
+        return;
+      }
+      const remaining = due - Date.now();
+      if (remaining > 0) timer = setTimeout(resume, Math.min(remaining, 2147483647));
+      else load();
+    }
     async function load() {
+      if (!group.isConnected || !(group.open || interval || needed)) return;
       clearTimeout(timer);
-      if (!group.isConnected || !group.open) return;
       if (reload.disabled) {
         pending = true;
         return;
@@ -137,11 +175,14 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail }) 
       reload.disabled = true;
       try {
         const result = await api.view(name);
-        if (!group.isConnected || !group.open) return;
+        if (!group.isConnected) return;
         const items = [];
+        const current = list.querySelector('[aria-current]')?.dataset.id;
         const fragment = document.createDocumentFragment();
         for (const row of result.rows) {
           const card = element('article');
+          card.dataset.id = row.id;
+          if (row.id === current) card.setAttribute('aria-current', 'true');
           const tag = element('small');
           const title = element('strong', row.title);
           title.title = row.id;
@@ -155,28 +196,41 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail }) 
             card.append(button);
           }
           fragment.append(card);
-          items.push({ row, tag });
+          items.push({ row, tag, card });
         }
         if (!items.length) fragment.append(element('p', 'No items'));
+        needed = items.some(({ row }) => row.needs);
+        error.hidden = true;
         list.replaceChildren(fragment);
         rows.set(group, { name, items });
         schedule();
       } catch {
-        rows.delete(group);
-        list.replaceChildren(element('p', 'View unavailable. Check the project command.'));
+        error.hidden = false;
       } finally {
         reload.disabled = false;
+        if (!group.isConnected) return;
         if (pending) void load();
-        else if (group.isConnected && group.open && view.refresh)
+        else if (interval) {
+          due = Date.now() + interval;
+          resume();
+        } else if (group.open && view.refresh)
           timer = setTimeout(load, Math.min(view.refresh * 1000, 2147483647));
       }
     }
     group.ontoggle = () => {
-      if (group.open) load();
+      if (interval) return;
+      if (group.open && !reload.disabled) load();
       else clearTimeout(timer);
     };
     reload.onclick = load;
-    group.addEventListener('dispose', () => clearTimeout(timer));
+    document.addEventListener('visibilitychange', resume);
+    if (interval) window.addEventListener('focus', resume);
+    group.addEventListener('dispose', () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('focus', resume);
+    });
+    if (interval || needed) load();
   }
   window.addEventListener('focus', () => {
     const current = sessions.get(selected);
@@ -186,7 +240,6 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail }) 
     }
   });
   return {
-    /** What an ended command did can show in any list that is open. */
     reload() {
       for (const load of loaders.values()) load();
     },
@@ -213,9 +266,13 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail }) 
         config = next;
         for (const group of $('views').children) group.dispatchEvent(new Event('dispose'));
         $('views').replaceChildren();
+        const needed = new Set();
+        for (const { name, items } of rows.values())
+          if (items.some(({ row }) => row.needs)) needed.add(name);
         rows.clear();
         loaders.clear();
-        for (const [name, view] of Object.entries(data.views || {})) addView(name, view, data.actions);
+        for (const [name, view] of Object.entries(data.views || {}))
+          addView(name, view, data.actions, needed.has(name));
       }
       schedule();
     },

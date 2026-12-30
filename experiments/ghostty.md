@@ -23,6 +23,8 @@ The RGB and cursor assertions passed. The screen reconstructed from an attached 
 
 Run `npm --prefix desktop test` with the matching installed CLI or set `UTH_WORKSPACE_CLI` to the absolute path of a checkout binary. The [test](../desktop/smoke.cjs) launches the desktop entry in a hidden macOS window, drives synthetic key events through Ghostty Web, node-pty and tmux, and checks replies in the terminal buffer. It exercises a local page, navigation history, absence of the shell bridge, resizing, preview destruction, retained task exit code and session lifetime after detach.
 
+For project views, check that `refreshSeconds` loads a collapsed section and that `needs` contributes to the same count as terminal alerts. Run the first action, return after the interval and check that a failed read preserves the rows. A successful read should clear resolved requests without moving the sidebar or taking terminal focus.
+
 The test also drives nested right and down splits, switches tabs, checks independent shell output, zooms and restores a pane, moves and resets the divider, then closes panes and types into the original session. Direct mode checks cancellation before allowing process termination.
 
 For the Rust client, install desktop dependencies, then run these from `desktop/native` with a matching CLI available. Use a default-feature build for installation.

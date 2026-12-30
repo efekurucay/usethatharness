@@ -192,29 +192,31 @@ Use a nonempty title. The optional icon is a project-relative PNG (up to 1 MiB a
 An action can ask for values before it runs. Each `{name}` in `argv` stands for one answer.
 
 ```json
-"new-ticket": {
-  "description": "New ticket",
-  "argv": ["mytool", "new", "{ticket}", "--repos", "{repos}"],
+"new-item": {
+  "description": "New item",
+  "argv": ["mytool", "new", "{item}", "--repos", "{repos}"],
   "inputs": [
-    { "name": "ticket", "title": "Ticket", "placeholder": "TV-1234" },
+    { "name": "item", "title": "Item", "placeholder": "TV-1234" },
     { "name": "repos", "title": "Repositories", "options": ["api", "web"], "many": true }
   ]
 }
 ```
 
-Electron shows a form. In a terminal use `uth workspace run new-ticket --input ticket=TV-1 --input repos=api,web`. Every input is required. An answer stays inside its argument, no shell reads it, and it cannot start with a hyphen. With `options` only those are taken, and `many` joins several with commas. Use these actions interactively. Startup layouts cannot prompt for answers and the Rust preview has no form. Keep secrets out of arguments.
+Electron shows a form. In a terminal use `uth workspace run new-item --input item=TV-1 --input repos=api,web`. Every input is required. An answer stays inside its argument, no shell reads it, and it cannot start with a hyphen. With `options` only those are taken, and `many` joins several with commas. Use these actions interactively. Startup layouts cannot prompt for answers and the Rust preview has no form. Keep secrets out of arguments.
 
-Set `"add": "new-ticket"` in a project view to show that action as a button below its rows. Open views load again when a terminal ends. With tmux, press Enter to close the terminal after the action finishes, or use Refresh while inspecting its output.
+Set `"add": "new-item"` in a project view to show that action as a button below its rows. Open views load again when a terminal ends. With tmux, press Enter to close the terminal after the action finishes, or use Refresh while inspecting its output.
 
 ### Project views
 
-In a trusted checkout, add a dynamic list to the Electron rail with `$views`. Opening the section runs its argv in the project root. The optional `refresh` is a positive interval in seconds after completion while expanded. Omit it for manual refresh.
+In a trusted checkout, add a dynamic list to the Electron rail with `$views`. By default, opening the section runs its argv in the project root. Set `refreshSeconds` to a whole number of at least 30 to run it at window startup and periodically while the window is visible, even with the section closed. Review the command before opening the workspace.
+
+Each interval starts when the request finishes. The window catches up once if overdue on return. A failed request shows an error in the section and keeps the last successful rows. For polling only while expanded, use `refresh` (positive seconds) instead. Specify at most one interval.
 
 ```json
 {
   "claude": { "description": "Open Claude Code", "argv": ["claude"] },
   "$views": {
-    "tickets": { "title": "Tickets", "argv": ["mytool", "tickets", "--json"], "refresh": 30 }
+    "items": { "title": "Items", "argv": ["mytool", "items", "--json"], "refreshSeconds": 60 }
   }
 }
 ```
@@ -224,12 +226,14 @@ The command has five seconds to print one JSON object up to 256 KiB. The rendere
 ```json
 { "rows": [{
   "id": "TV-1", "title": "Improve search", "detail": "3 repositories, 2 changed",
-  "state": "working", "cwd": ".worktrees/TV-1",
+  "state": "working", "cwd": ".worktrees/TV-1", "needs": "Review the search results",
   "actions": [{ "title": "Open Claude", "run": "claude" }]
 }] }
 ```
 
-Inspect with `uth workspace view tickets`. UTH adds a stable `session` name per (view, row ID, action). Launch with `uth workspace run claude --view tickets --row TV-1` or use `open` for tmux. Launch rechecks the row and named manifest action. A supplied row cwd overrides the action cwd and must resolve inside the project.
+Set `needs` to nonblank text up to 256 UTF-8 bytes without control characters. **Needs you** counts these rows alongside terminal alerts. Select the title to reveal the row or use its first action directly. Omit `needs` or remove the row in the next response to clear the entry. When the window becomes visible again, it rechecks untimed views with outstanding requests, even if collapsed. The window keeps no history. Use `refreshSeconds` for discovery on a fresh launch.
+
+Inspect the interval with `uth --json workspace list` and rows with `uth --json workspace view items`. UTH adds a stable `session` name per (view, row ID, action). Launch with `uth workspace run claude --view items --row TV-1` or use `open` for tmux. Launch rechecks the row and named manifest action. A supplied row cwd overrides the action cwd and must resolve inside the project.
 
 The desktop keeps `list.terminals` as names. Optional `list.sessions` entries carry `{name,state,message?,view?,rowId?,run?,code?}`. Live events add `type: "session"`. A `sessions` event asks the window to refresh the live names. Hosted sessions carry a null code while running and an exit code when finished. States are working, blocked, done, error, idle and unknown. A later event wins over an outstanding list request. The rail highlights blocked sessions and unseen completions or errors in the current window. The host receives `select(name, mode, cols, rows, context?)` with `{view,rowId,run,cwd}` on row launch. Use the CLI to resolve the action and directory.
 
