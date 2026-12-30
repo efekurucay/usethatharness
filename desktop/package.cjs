@@ -1,5 +1,5 @@
 // node package.cjs OUTPUT CLI, on the target OS.
-const { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, chmodSync, symlinkSync } = require('node:fs');
+const { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, chmodSync, symlinkSync, writeFileSync } = require('node:fs');
 const { join, relative, resolve } = require('node:path');
 const { execFileSync } = require('node:child_process');
 
@@ -29,9 +29,14 @@ if (mac) {
 }
 rmSync(join(resources, 'default_app.asar'));
 mkdirSync(app);
-require('esbuild').buildSync({
-  absWorkingDir: __dirname, entryPoints: ['editor.js'], outfile: 'editor.bundle.js', bundle: true, format: 'esm', minify: true,
+const { metafile } = require('esbuild').buildSync({
+  absWorkingDir: __dirname, entryPoints: ['editor.js'], outfile: 'editor.bundle.js', bundle: true, format: 'esm', minify: true, metafile: true,
 });
+const bundled = new Set(Object.keys(metafile.inputs).map((file) => file.match(/node_modules\/((?:@[^/]+\/)?[^/]+)/)?.[1]).filter(Boolean));
+writeFileSync(join(app, 'editor-LICENSES.txt'), [...bundled].sort().map((name) => {
+  const dir = join(__dirname, 'node_modules', name);
+  return name + '\n\n' + readFileSync(join(dir, readdirSync(dir).find((file) => /^licen[cs]e/i.test(file))), 'utf8');
+}).join('\n\n'));
 const own = ['index.html', 'style.css', 'package.json', 'package-lock.json', ...(mac ? ['host/screen.js', 'client/program.ts'] : ['client', 'host'])];
 const scripts = ['entry.cjs', 'main.cjs', 'browser.cjs', 'preload.cjs', 'panes.js', 'renderer.js', 'term.js', 'views.js', 'ask.js'];
 for (const name of [...own, ...scripts, 'files.cjs', 'files.js', 'editor.bundle.js'])
