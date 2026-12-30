@@ -1,4 +1,4 @@
-import { spaceOf } from './panes.js';
+import { overview, spaceOf } from './panes.js';
 const $ = (id) => document.getElementById(id);
 const priority = ['unknown', 'idle', 'working', 'done', 'error', 'blocked'];
 const words = { working: 'Working', blocked: 'Needs you', done: 'Done', error: 'Failed' };
@@ -310,6 +310,13 @@ function rowList(group, heading, list, key) {
   };
 }
 
+// Multiline drafts require bracketed paste. A shell or a finished session must never receive them.
+export function draftTargets(panes, view, row) {
+  return [...panes].filter(p => !p.done && p.id && p.context?.view === view &&
+    p.context.rowId === row.id && p.context.cwd === row.cwd &&
+    ['codex', 'claude'].includes(markOf(p.context.run ?? '')) && p.term?.modes.bracketedPasteMode);
+}
+
 export function createRail({ api, openPage, openPane, shell, start, sessionPanes, focus, fail, enterSpace, changed }) {
   const sessions = new Map();
   const rows = new Map();
@@ -407,7 +414,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
   async function enter(key) {
     // Another place chosen while terminals open is the one that counts.
     const mine = ++entered;
-    if (key === 'appearance') return enterSpace(key);
+    if (key === 'appearance' || key === 'notifications') return enterSpace(key);
     const at = key ? find(key) : undefined;
     if (at?.row.page) return openPage(at.name, at.row);
     const open = new Set([...sessionPanes()].filter((p) => !p.done).map((p) => p.name));
@@ -424,7 +431,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
   /** What is in front, for a project that keeps account of it. */
   function tellPlace() {
     if (!counts || !api.at) return;
-    if (here === 'appearance') {
+    if (here === 'appearance' || here === 'notifications') {
       if (told !== here) api.at(null);
       told = here;
       return;
@@ -456,16 +463,36 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       else delete button.dataset.state;
       button.title = [button.textContent, s && words[shown(s)], s?.message].filter(Boolean).join(' · ');
     }
-    for (const [group, { name, items }] of rows) {
+    const notices = [];
+    const placed = new Set();
+    for (const group of loaders.keys()) {
+      if (!rows.has(group)) continue;
+      const { name, items, title } = rows.get(group);
       let count = 0;
-      for (const { row, card, tag, marks } of items) {
+      for (const { row, card, tag, marks, bell } of items) {
         const current = keyOf(name, row.id) === here;
         if (current) card.setAttribute('aria-current', 'true');
         else card.removeAttribute('aria-current');
-        const s = strongest(inRow(name, row));
+        const related = inRow(name, row);
+        const s = strongest(related);
         const state = s && words[shown(s)] ? shown(s) : row.state;
         badge(tag, state, s?.message);
-        if (row.needs || state === 'blocked') count++;
+        const start = notices.length;
+        const key = keyOf(name, row.id);
+        if (row.needs || row.state === 'blocked') notices.push({ key, name, title, row });
+        for (const session of related) {
+          if (session.state !== 'blocked' || placed.has(session.name)) continue;
+          placed.add(session.name);
+          notices.push({ key, name, title, row, session });
+        }
+        const pending = notices.length - start;
+        count += pending;
+        bell.hidden = !pending;
+        if (pending) {
+          bell.lastElementChild.textContent = pending;
+          bell.title = pending + ' waiting for ' + row.id;
+          bell.setAttribute('aria-label', bell.title);
+        }
         const live = running(name, row).map(({ action }) => markOf(action?.run ?? 'shell'));
         card.toggleAttribute('data-open', live.length > 0);
         const now = live.join();
@@ -487,6 +514,10 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       waiting.textContent = count || '';
       waiting.title = count + ' waiting';
     }
+    for (const session of sessions.values())
+      if (session.state === 'blocked' && !placed.has(session.name))
+        notices.push({ title: 'Terminals', session, key: '' });
+    drawInbox(notices);
     const own = ofProject();
     const home = $('home');
     const lists = $('lists');
@@ -513,8 +544,23 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       : row.page ? [] : [{ label: 'Copy ' + row.id, go: () => api.copy(row.id) }];
   const choose = async (entries, point) =>
     entries[await api.menu(entries.map(({ label, under }) => (under ? [under, label] : label ?? null)), point)]?.go();
+  const drafts = (view, row, item) => [
+    { label: 'Copy ' + item.title, go: () => api.copy(item.text) },
+    ...draftTargets(sessionPanes(), view, row).map(pane => ({
+      label: 'Paste ' + item.title + ' into ' + (pane.context.title ?? pane.name),
+      go: () => {
+        if (!draftTargets(sessionPanes(), view, row).includes(pane)) return fail(Error('Session unavailable'));
+        // eslint-disable-next-line no-control-regex
+        const text = item.text.replace(/[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '');
+        api.copy(text);
+        focus(pane);
+        pane.term.paste(text);
+      },
+    })),
+  ];
+  const shared = row => row.copy?.filter(item => row.facts?.some(fact => fact.title === item.title)) ?? [];
   /** A page of the project itself, which has no use for the lists beside it. */
-  const wide = (key) => key === 'appearance' || [...rows].some(([group, { name, items }]) =>
+  const wide = (key) => key === 'appearance' || key === 'notifications' || [...rows].some(([group, { name, items }]) =>
     group.hasAttribute('data-icon') && items.some(({ row }) => keyOf(name, row.id) === key));
   async function menuOf(view, row, point) {
     const entries = [
@@ -619,6 +665,13 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
           const marks = element('i');
           const about = row.needs ?? row.detail;
           const detail = element('span', about, row.needs ? 'needs' : '');
+          if (row.needs && shared(row).length) {
+            detail.title = 'Copy or paste into a session';
+            detail.onclick = event => {
+              event.stopPropagation();
+              choose(shared(row).flatMap(item => drafts(name, row, item))).catch(fail);
+            };
+          }
           labelStatus(detail, row.status);
           show.append(element('strong', row.title), tag, detail, marks);
           show.onclick = () => enter(keyOf(name, row.id)).catch(fail);
@@ -630,14 +683,19 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
             menuOf(name, row, keyboard ? { x: left + 16, y: bottom } : undefined).catch(fail);
           };
           card.append(show);
-          items.push({ row, tag, card, marks });
+          const bell = element('button', null, 'row-bell');
+          bell.hidden = true;
+          bell.append(icon('bell'), element('span'));
+          bell.onclick = () => notifications(keyOf(name, row.id));
+          card.append(bell);
+          items.push({ row, tag, card, marks, bell });
         }
         needed = items.some(({ row }) => row.needs);
         error.hidden = true;
         const before = rows.get(group);
         if (render) render(items);
         items.sort((a, b) => Number(!!b.row.needs) - Number(!!a.row.needs));
-        rows.set(group, { name, items });
+        rows.set(group, { name, items, title: view.title });
         // One just made is what comes next.
         if (fresh?.name === name && fresh.until > Date.now() && before) {
           const known = new Set(before.items.map(({ row }) => row.id));
@@ -677,6 +735,75 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       window.removeEventListener('focus', resume);
     });
     if (interval || needed) return load();
+  }
+  let scope, rendered;
+  const alerts = $('notifications');
+  alerts.hidden = false;
+  alerts.onclick = () => notifications();
+  function notifications(key) {
+    scope = key;
+    enter('notifications').catch(fail);
+  }
+  function drawInbox(notices) {
+    alerts.lastElementChild.hidden = !notices.length;
+    alerts.lastElementChild.textContent = notices.length;
+    alerts.title = 'Notifications (' + notices.length + ')';
+    alerts.ariaCurrent = here === 'notifications' ? 'true' : null;
+    if (here !== 'notifications') return;
+    const inbox = $('inbox');
+    const visible = scope ? notices.filter(n => n.key === scope) : notices;
+    const signature = JSON.stringify([scope, visible.map(({ key, title, row, session }) =>
+      [key, title, row, session?.name, session?.message])]);
+    if (signature === rendered) return;
+    rendered = signature;
+    const body = element('div');
+    const heading = element('div', null, 'inbox-heading');
+    heading.append(element('h1', 'Notifications'));
+    if (scope) {
+      const all = element('button', 'Show all', 'link');
+      all.onclick = () => notifications();
+      heading.append(all);
+    }
+    body.append(heading, element('p', (scope ? JSON.parse(scope)[1] + ' / ' : '') + visible.length + ' waiting'));
+    if (!visible.length) {
+      const empty = element('div', null, 'inbox-empty');
+      empty.append(icon('bell'), element('strong', 'Nothing needs your attention'));
+      body.append(empty);
+    }
+    for (const { title, key, row, name, session } of visible) {
+      const item = element('article');
+      const info = element('div');
+      const label = row && !row.page ? [title, row.id].join(' / ') : title;
+      const action = row?.actions.find(a => a.session === session?.name && a.run);
+      const reason = session ? session.message || 'Needs you' : row.needs || row.detail || 'Needs you';
+      const subject = session ? action?.title || session.name : row.title;
+      info.append(element('span', label), element('strong', subject === label ? reason : subject));
+      if (subject !== label) info.append(element('p', reason));
+      const buttons = element('div');
+      const open = element('button', session ? 'Go to session' : 'Open');
+      open.onclick = () => {
+        if (!session) {
+          if (row.page) return enter(key).catch(fail);
+          // A waiting action belongs to the overview even if this row has a live terminal.
+          ++entered;
+          return overview(key);
+        }
+        const pane = [...sessionPanes()].find(p => p.name === session.name && !p.done);
+        if (pane) return focus(pane);
+        if (terminals.has(session.name))
+          return openPane(session.name, 'attach', undefined, row ? contextOf(name, row, action) : undefined).catch(fail);
+        enter(key).catch(fail);
+      };
+      if (!session && shared(row).length) {
+        const copy = element('button', 'Copy / Paste...', 'link');
+        copy.onclick = () => choose(shared(row).flatMap(one => drafts(name, row, one))).catch(fail);
+        buttons.append(copy);
+      }
+      buttons.append(open);
+      item.append(info, buttons);
+      body.append(item);
+    }
+    inbox.replaceChildren(body);
   }
   $('home').onclick = () => enter('').catch(fail);
   $('lists').onclick = () => {
@@ -739,6 +866,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       all.push({ place: true, last: true, label: 'Terminals', kind: 'Open', go: () => enter('').catch(fail) });
       return all.sort((a, b) => !!a.last - !!b.last);
     },
+    share: (view, row, item, point) => choose(drafts(view, row, item), point),
     placed: ofRows,
     wide,
     copy: (row, point) => choose(copies(row).map(({ label, go }) => ({ label, go })), point),

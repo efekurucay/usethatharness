@@ -91,7 +91,7 @@ window.addEventListener(
       return;
     }
     if (e.getModifierState('AltGraph')) return;
-    if (!$('appearance').hidden) return;
+    if (!$('appearance').hidden || !$('inbox').hidden) return;
     if (e.key === 'Escape' && e.target === $('url')) return term?.focus();
     if (!(mac ? e.metaKey : e.ctrlKey && e.altKey) || e.shiftKey || !['KeyB', 'KeyL'].includes(e.code))
       return;
@@ -195,7 +195,7 @@ function drawOverview() {
   const list = choices();
   const { cwd, facts = [], links = [], needs, title = data.app?.title ?? data.project } = row ?? {};
   const about = row ? [row.id !== title && !row.detail.includes(row.id) && row.id, row.detail].filter(Boolean).join(' · ') : data.root;
-  const next = JSON.stringify([rail?.about()?.context, title, about, row?.status, needs, facts, links, cwd, list, row?.actions.map(a => a.page)]);
+  const next = JSON.stringify([rail?.about()?.context, title, about, row?.status, needs, facts, links, row?.copy, cwd, list, row?.actions.map(a => a.page)]);
   if (next === drawn && page.childElementCount) return;
   drawn = next;
   const make = (tag, text, className = '') => {
@@ -229,6 +229,15 @@ function drawOverview() {
         link.title = url;
         link.onclick = () => api.link(url);
         value.append(link);
+      }
+      const item = row.copy?.find(copy => copy.title === title);
+      if (item) {
+        const send = make('button', 'Copy / Paste...', 'link');
+        send.onclick = () => {
+          const { left, bottom } = send.getBoundingClientRect();
+          rail.share(rail.about().context.view, row, item, { x: left, y: bottom + 4 }).catch(fail);
+        };
+        value.append(' ', send);
       }
       table.append(make('dt', title), value);
     }
@@ -583,9 +592,11 @@ function settings(key) {
   const project = Object.values(data.views ?? {}).find((view) => view.icon === 'settings');
   const tabs = project && (own || data.views[rail.about()?.context.view] === project);
   $('appearance').hidden = !own;
-  document.body.classList.toggle('preferences', own);
+  const inbox = key === 'notifications';
+  $('inbox').hidden = !inbox;
+  document.body.classList.toggle('preferences', own || inbox);
   $('settings-tabs').hidden = !tabs;
-  if (own) $('overview').hidden = true;
+  if (own || inbox) $('overview').hidden = true;
   if (tabs) {
     $('project-tab').firstChild.textContent = project.title;
     for (const tab of $('settings-tabs').children) {
@@ -700,10 +711,10 @@ async function load() {
       remember(spaceOf(pane));
     },
     onOverview(key) {
-      document.body.classList.toggle('paged', key === 'appearance');
+      document.body.classList.toggle('paged', rail?.wide(key) ?? false);
       rail?.at(key);
       settings(key);
-      if (key !== 'appearance') remember(key);
+      if (key !== 'appearance' && key !== 'notifications') remember(key);
       drawOverview();
     },
     confirmed: ({ name, context }) => !!data.actions[context?.run ?? name]?.confirm,

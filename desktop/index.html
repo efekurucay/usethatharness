@@ -45,6 +45,9 @@
       </symbol>
       <symbol id="chart" viewBox="0 0 24 24"><path d="M5 20v-7m7 7V4m7 16v-10" /></symbol>
       <symbol id="book" viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3Zm0 13a3 3 0 0 1 3-3h11" /></symbol>
+      <symbol id="bell" viewBox="0 0 24 24">
+        <path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7M10 20a2.5 2.5 0 0 0 4 0"/>
+      </symbol>
       <symbol id="globe" viewBox="0 0 24 24">
         <circle cx="12" cy="12" r="9" />
         <ellipse cx="12" cy="12" rx="4" ry="9" />
@@ -63,6 +66,9 @@
       <div id="places"></div>
       <button id="home" title="Terminals of the project folder">
         <svg class="icon" viewBox="0 0 24 24"><use href="#prompt" /></svg><span>Terminals</span>
+      </button>
+      <button id="notifications" aria-controls="inbox" hidden>
+        <svg class="icon" viewBox="0 0 24 24"><use href="#bell" /></svg><span>Notifications</span><b hidden></b>
       </button>
       <button id="settings-button" hidden>
         <svg class="icon" viewBox="0 0 24 24"><use href="#settings" /></svg><span>Settings</span>
@@ -118,6 +124,7 @@
           <svg class="icon" viewBox="0 0 24 24"><use href="#folder-icon" /></svg>
         </button>
       </header>
+      <div id="inbox" aria-label="Notifications" hidden></div>
       <div id="appearance" aria-label="Appearance" role="tabpanel" hidden>
         <div>
           <div class="heading"><h1>Appearance</h1><button id="reset-look">Reset</button></div>

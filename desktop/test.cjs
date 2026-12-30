@@ -64,13 +64,53 @@ module.exports = async function checkRows({ root, js, until, wc, active, menu, h
   assert.equal(await js("document.querySelector('#overview .needs').textContent"), 'Review <output>');
   assert.deepEqual(await js("[...document.querySelectorAll('.start button')].map((b) => b.textContent)"), ['Run', 'Shell']);
   assert.deepEqual(await menu(first), ['Run', 'New shell', 'separator', 'Open folder', 'Copy Key:  TV-1', 'Copy Link:  https://example.com/TV-1']);
+  const notifications = "document.getElementById('notifications')";
+  const inbox = "document.getElementById('inbox')";
+  await js("document.querySelector('#views article .row-bell').click()");
+  await until(() => js(inbox + ".innerText.includes('Review <output>')"));
+  assert.equal(await js(inbox + ".querySelectorAll('article').length"), 1);
+  await js(inbox + ".querySelector('.inbox-heading button').click()");
+  await until(() => js(inbox + ".innerText.includes('Look')"));
+  const blocked = { type: 'session', name: 'demo-session', view: 'items', rowId: 'TV-1', state: 'blocked', message: 'Select a source' };
+  wc.send('workspace-event', blocked);
+  wc.send('workspace-event', blocked);
+  await until(() => js(inbox + ".innerText.includes('Select a source')"));
+  assert.equal(await js(inbox + ".querySelectorAll('article').length"), 3);
+  assert.equal(await js(notifications + ".querySelector('b').textContent"), '3');
+  assert.equal(await js("document.querySelector('#views article .row-bell span').textContent"), '2');
+  if (process.env.UTH_INBOX_SHOT) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+    writeFileSync(process.env.UTH_INBOX_SHOT, (await wc.capturePage()).toPNG());
+  }
+  wc.send('workspace-event', { ...blocked, state: 'working' });
+  await until(() => js(notifications + ".querySelector('b').textContent === '2'"));
+  await js("[...document.querySelectorAll('#inbox article')].find(item => item.innerText.includes('Review <output>')).querySelector('button').click()");
+  await until(() => js("!document.getElementById('overview').hidden && document.querySelector('#overview h1').textContent==='Created'"));
+  if (process.env.UTH_INBOX_SHOT) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+    writeFileSync(process.env.UTH_INBOX_SHOT + '.row.png', (await wc.capturePage()).toPNG());
+  }
+  await js(notifications + ".click()");
+  await until(() => js("!document.getElementById('inbox').hidden"));
+  await js("document.getElementById('lists').click()");
+  await until(() => js("!document.getElementById('overview').hidden"));
   const fixture = JSON.parse(readFileSync(file));
+  assert.deepEqual(await js(`import('./views.js').then(({draftTargets}) => {
+    const row = {id: 'TV-1', cwd: 'one'};
+    const context = {rowId: row.id, view: 'work', cwd: row.cwd, run: 'resume-codex'};
+    const session = {id: 'matched', context, term: {modes: {bracketedPasteMode: true}}};
+    return draftTargets([session, {...session, done: true}, {...session, term: null},
+      ...[{view:'elsewhere'}, {rowId:'TV-2'}, {cwd:'two'}, {run:'shell'}].map(diff =>
+        ({...session, context: {...context, ...diff}}))], 'work', row).map(s => s.id);
+  })`), ['matched']);
+  fixture.rows[0].facts = [{ title: 'Key', text: 'Discussion' }];
   const choice = { title: 'Choose', page: fixture.rows[1].page + '?key=private' };
   fixture.rows[0].actions.push(choice);
   writeFileSync(file, JSON.stringify(fixture));
   await js(reload);
   const choose = "document.querySelector('.start button:nth-child(2)')";
   await until(() => js(choose + ".textContent === 'Choose'"));
+  assert.equal(await js("document.querySelector('#overview dd button')?.textContent"), 'Copy / Paste...');
   assert(!await js(choose + ".querySelector('svg') !== null"));
   await js(choose + '.click()');
   const address = "import('./panes.js').then(m => m.active?.address)";
