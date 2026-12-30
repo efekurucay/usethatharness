@@ -33,6 +33,14 @@ module.exports = async function checkNeeds({ root, js, until, wc, active }) {
   assert.equal(await js("document.querySelector('#attention article button + button').textContent"), 'Run');
   await js("document.querySelector('#attention article button + button').click()");
   await until(active);
+  const shown = "[...document.querySelectorAll('.tab-button')].filter((tab) => !tab.hidden).length";
+  assert.equal(await js(shown), 1, 'a row shows only its own terminals');
+  await js("document.querySelector('#views article[data-id=\"1\"] .title').click()");
+  await until(() => js("!document.getElementById('empty').hidden && document.querySelector('#empty h1').textContent === 'Build 1'"));
+  assert.equal(await js(shown), 0);
+  await js("document.querySelector('#views article .title').click()");
+  await until(active);
+  await until(() => js("document.getElementById('empty').hidden && document.querySelector('#views article').hasAttribute('aria-current')"));
   const before = await js(`import('./renderer.js').then(({term}) => {
     term.focus();
     window.inputBefore = document.activeElement;

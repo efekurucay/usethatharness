@@ -1,3 +1,4 @@
+import { spaceOf } from './panes.js';
 const $ = (id) => document.getElementById(id);
 const priority = ['unknown', 'idle', 'working', 'done', 'error', 'blocked'];
 function element(tag, text) {
@@ -20,7 +21,7 @@ function badge(node, state = 'unknown', message = '') {
   node.textContent = state;
 }
 
-export function createRail({ api, openPage, openPane, start, sessionPanes, focus, fail, refresh }) {
+export function createRail({ api, arrange, enterSpace, openPage, openPane, start, sessionPanes, focus, fail, showEmpty }) {
   const sessions = new Map();
   let version = 0,
     selected,
@@ -43,61 +44,48 @@ export function createRail({ api, openPage, openPane, start, sessionPanes, focus
       seen,
     });
   }
-  function visit(name, context) {
+  async function visit(name, context) {
     const pane = [...sessionPanes()].find((p) => p.name === name && (!p.done || !context));
     if (pane) return focus(pane);
-    const live = terminals.has(name) || !context;
-    (live ? openPane(name, 'attach') : start(name, context)).catch(fail);
+    const { view, rowId, run } = sessions.get(name) ?? {};
+    const known = context ?? (view && rowId && run ? { view, rowId, run } : undefined);
+    return terminals.has(name) || !context ? openPane(name, 'attach', undefined, known) : start(name, context);
+  }
+  const keyOf = (view, row) => JSON.stringify([view, row.id]);
+  const begin = (view, row, action) =>
+    visit(action.session, { view, rowId: row.id, run: action.run, cwd: row.cwd, title: action.title }).catch(fail);
+  /** What can be started in a row: all of its actions that do not run. */
+  const startable = (view, row) =>
+    row.actions
+      .filter((action) => !terminals.has(action.session))
+      .map((action) => ({ title: action.title, go: () => begin(view, row, action) }));
+  function find(key) {
+    for (const { name, items } of rows.values())
+      for (const { row } of items) if (keyOf(name, row) === key) return { name, row };
+  }
+  /** Shows a row: its page, or its terminals with the one used last in front. */
+  async function enter(view, row) {
+    if (row.page) return openPage(view, row);
+    const open = new Set([...sessionPanes()].filter((p) => !p.done).map((p) => p.name));
+    for (const action of row.actions)
+      if (terminals.has(action.session) && !open.has(action.session)) await begin(view, row, action);
+    const key = keyOf(view, row);
+    if ([...sessionPanes()].some((p) => p.context && keyOf(p.context.view, { id: p.context.rowId }) === key)) enterSpace(key);
+    else showEmpty(key);
   }
   function schedule() {
     if (frame) return;
     frame = requestAnimationFrame(draw);
   }
   const rows = new Map();
-  /** Marks a row, which then shows how to start something in it. */
-  function choose(group, card) {
-    const before = group.querySelector('article[aria-current]');
-    if (before) mark(before, false);
-    if (card) mark(card, true);
-  }
-  function mark(card, current) {
-    if (current) card.setAttribute('aria-current', 'true');
-    else card.removeAttribute('aria-current');
-    card.firstElementChild.setAttribute('aria-expanded', String(current));
-  }
-  /** The terminals of a row, below it. Drawn anew only when they change: a click must not lose its button. */
-  function drawTerminals({ row, card, open }, own) {
-    const next = JSON.stringify(own.map((s) => [s.name, s.run, s.state, s.message]));
-    if (open.dataset.shown !== next) {
-      open.dataset.shown = next;
-      open.replaceChildren(
-        ...own.map((s) => {
-          const line = element('div');
-          line.className = 'row';
-          line.dataset.name = s.name;
-          const show = element('button', s.run || s.name);
-          show.title = 'Open ' + s.name;
-          show.onclick = () => visit(s.name);
-          line.append(show);
-          if (s.state !== 'unknown') {
-            const tag = element('small');
-            badge(tag, s.state, s.message);
-            line.append(tag);
-          }
-          const stop = element('button', '×');
-          stop.className = 'stop';
-          stop.title = 'Stop ' + s.name;
-          stop.setAttribute('aria-label', stop.title);
-          stop.onclick = () => api.stop(s.name).then(refresh).catch(fail);
-          line.append(stop);
-          return line;
-        }),
-      );
-    }
-    for (const line of open.children) line.classList.toggle('active', line.dataset.name === selected);
-    const live = new Set(own.map((s) => s.name));
-    const buttons = card.querySelectorAll('.start button');
-    row.actions.forEach((action, i) => (buttons[i].hidden = live.has(action.session)));
+  /** The row whose terminals or page are in front. */
+  let here = '';
+  /** The terminals that a row stands for. */
+  function ofRows() {
+    const names = new Set();
+    for (const { items } of rows.values())
+      for (const { row } of items) for (const { session } of row.actions) names.add(session);
+    return names;
   }
   function draw() {
     frame = 0;
@@ -110,12 +98,12 @@ export function createRail({ api, openPage, openPane, start, sessionPanes, focus
     for (const s of urgent) {
       const button = element('button');
       button.title = s.message || s.name;
-      button.append(element('span', s.rowId || s.name), element('small'));
+      button.append(element('span', find(JSON.stringify([s.view, s.rowId]))?.row.title || s.rowId || s.name), element('small'));
       badge(button.lastChild, s.state, s.message);
-      button.onclick = () => visit(s.name);
+      button.onclick = () => visit(s.name).catch(fail);
       attention.append(button);
     }
-    for (const [group, { items }] of rows) {
+    for (const [group, { name, items }] of rows) {
       for (const { row, card } of items) {
         if (!row.needs) continue;
         count++;
@@ -124,31 +112,21 @@ export function createRail({ api, openPage, openPane, start, sessionPanes, focus
         show.append(element('strong', row.title), element('small', row.needs));
         show.onclick = () => {
           group.open = true;
-          if (row.page) card.querySelector('.title').click();
-          else choose(group, card);
+          enter(name, row).catch(fail);
           card.scrollIntoView({ block: 'nearest' });
         };
         entry.append(show);
-        const first = card.querySelector('.start button');
+        const [first] = row.actions;
         if (first) {
-          const run = element('button', first.textContent);
-          run.onclick = first.onclick;
+          const run = element('button', first.title);
+          run.onclick = () => begin(name, row, first);
           entry.append(run);
         }
         attention.append(entry);
       }
     }
     if (count) attention.prepend(element('h3', 'Needs you (' + count + ')'));
-    const placed = new Set();
-    for (const { name, items } of rows.values()) {
-      for (const item of items) {
-        const own = [...sessions.values()].filter(
-          (s) => s.view === name && s.rowId === item.row.id && terminals.has(s.name),
-        );
-        for (const s of own) placed.add(s.name);
-        drawTerminals(item, own);
-      }
-    }
+    const placed = ofRows();
     for (const line of $('sessions').children) line.hidden = placed.has(line.dataset.name);
     $('sessions-title').hidden = !$('sessions').querySelector('.row:not([hidden])');
     for (const line of $('sessions').children) {
@@ -171,7 +149,8 @@ export function createRail({ api, openPage, openPane, start, sessionPanes, focus
       // One found again does not know its row by itself.
       if (!p.context && s?.rowId && s.run) {
         p.context = { view: s.view, rowId: s.rowId, run: s.run };
-        if (p.tab.last === p) button.textContent = s.rowId + ' · ' + s.run;
+        if (p.tab.last === p) button.textContent = s.run;
+        arrange();
       }
       if (!tabs.has(button) || priority.indexOf(s?.state) > priority.indexOf(tabs.get(button)?.state))
         tabs.set(button, s);
@@ -188,7 +167,10 @@ export function createRail({ api, openPage, openPane, start, sessionPanes, focus
       if (priority.indexOf(s.state) > priority.indexOf(byRow.get(key)?.state)) byRow.set(key, s);
     }
     for (const { name, items } of rows.values()) {
-      for (const { row, tag } of items) {
+      for (const { row, tag, card } of items) {
+        if (keyOf(name, row) === here) card.setAttribute('aria-current', 'true');
+        else card.removeAttribute('aria-current');
+        card.toggleAttribute('data-open', row.actions.some((action) => terminals.has(action.session)));
         let state = byRow.get(JSON.stringify([name, row.id]));
         for (const action of row.actions) {
           const s = sessions.get(action.session);
@@ -253,7 +235,6 @@ export function createRail({ api, openPage, openPane, start, sessionPanes, focus
         const result = await api.view(name);
         if (!group.isConnected) return;
         const items = [];
-        const current = list.querySelector('article[aria-current]')?.dataset.id;
         const fragment = document.createDocumentFragment();
         for (const row of result.rows) {
           const card = element('article');
@@ -264,24 +245,10 @@ export function createRail({ api, openPage, openPane, start, sessionPanes, focus
           const tag = element('small');
           show.append(element('strong', row.title), tag);
           if (row.detail) show.append(element('span', row.detail));
-          show.onclick = () => {
-            choose(group, !row.page && card.hasAttribute('aria-current') ? null : card);
-            if (row.page) openPage(name, row);
-          };
-          const open = element('div');
-          const begin = element('div');
-          begin.className = 'start';
-          for (const action of row.actions) {
-            const button = element('button', action.title);
-            button.title = [action.run, row.cwd].filter(Boolean).join(' · ');
-            button.onclick = () =>
-              visit(action.session, { view: name, rowId: row.id, run: action.run, cwd: row.cwd });
-            begin.append(button);
-          }
-          card.append(show, open, begin);
-          mark(card, row.id === current);
+          show.onclick = () => enter(name, row).catch(fail);
+          card.append(show);
           fragment.append(card);
-          items.push({ row, tag, card, open });
+          items.push({ row, tag, card });
         }
         if (!items.length) fragment.append(element('p', 'No items'));
         needed = items.some(({ row }) => row.needs);
@@ -331,25 +298,38 @@ export function createRail({ api, openPage, openPane, start, sessionPanes, focus
     },
     /** What the commands can find: every row, and what can be done with it. */
     items() {
-      return [...rows].flatMap(([group, { items }]) =>
+      return [...rows].flatMap(([group, { name, items }]) =>
         items.flatMap(({ row, card }) => [
           {
-            label: row.title,
+            label: [row.title, row.id !== row.title && row.id].filter(Boolean).join(' · '),
             kind: group.firstElementChild.textContent,
             go() {
               group.open = true;
-              if (row.page) card.querySelector('.title').click();
-              else choose(group, card);
+              enter(name, row).catch(fail);
               card.scrollIntoView({ block: 'nearest' });
             },
           },
-          ...[...card.querySelectorAll('.start button')].map((button) => ({
-            label: row.title + ' · ' + button.textContent,
+          ...startable(name, row).map(({ title, go }) => ({
+            label: [row.id, title].join(' · '),
             kind: 'Open',
-            go: button.onclick,
+            go,
           })),
         ]),
       );
+    },
+    placed: ofRows,
+    /** What can be started beside the terminals in front, or nothing when they belong to no row. */
+    choices() {
+      const at = find(here);
+      return at && !at.row.page ? startable(at.name, at.row) : undefined;
+    },
+    /** Told that a row without terminals is in front. Gives what is known of it. */
+    enter(key) {
+      here = key;
+      selected = undefined;
+      schedule();
+      const at = find(key);
+      return at && { title: at.row.title, detail: at.row.detail, choices: startable(at.name, at.row) };
     },
     get version() {
       return version;
@@ -360,6 +340,7 @@ export function createRail({ api, openPage, openPane, start, sessionPanes, focus
     },
     focus(pane) {
       selected = pane.name;
+      here = spaceOf(pane);
       const current = sessions.get(selected);
       if (current) current.seen = true;
       schedule();

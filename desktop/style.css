@@ -167,14 +167,16 @@ aside header span {
 .inset.folded main header {
   padding-left: 84px;
 }
-#right {
-  margin-left: auto;
+#new {
+  margin-right: auto;
 }
 #toggle[aria-expanded='true'] {
   background: var(--chosen);
   color: var(--text);
 }
-/* Of use only between panes. */
+/* Of use only with a terminal in front, or between two. */
+body:not(:has(#terminal:not([hidden]) .tab:not([hidden]) .pane)) :is(#right, #down),
+body:has(#terminal[hidden]) #dismiss,
 body:not(:has(.tab:not([hidden]) .group)) #zoom {
   display: none;
 }
@@ -452,7 +454,7 @@ output {
   color: #241a06;
 }
 
-/* Rows of the project, each with its own terminals below it. */
+/* Rows of the project. Choosing one shows its terminals or its page. */
 #views details {
   position: relative;
 }
@@ -487,12 +489,7 @@ output {
   font-size: 12px;
 }
 #views article {
-  padding: 1px 0;
-  border-radius: 7px;
-}
-#views article[aria-current] {
-  margin: 2px 0;
-  background: var(--raised);
+  margin-bottom: 1px;
 }
 .title {
   width: 100%;
@@ -500,22 +497,27 @@ output {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 0 8px;
-  padding: 6px 8px;
+  padding: 7px 8px;
   text-align: left;
 }
 .title:hover:not(:disabled) {
   background: var(--raised);
 }
+[aria-current] > .title,
+[aria-current] > .title:hover:not(:disabled) {
+  background: var(--chosen);
+}
 .title strong {
-  color: var(--text);
+  color: var(--soft);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Its terminals tell it themselves. */
-article:has(.row) .title small {
-  display: none;
+/* One with terminals stands out from one that only waits in the list. */
+:is([data-open], [aria-current]) .title strong {
+  color: var(--text);
 }
 .title span {
   grid-column: 1 / -1;
@@ -525,36 +527,64 @@ article:has(.row) .title small {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-[aria-current] .title span {
-  white-space: normal;
-  overflow-wrap: anywhere;
+
+/* A row without terminals */
+#empty {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  padding: 24px;
 }
-#views .row {
-  margin-left: 8px;
+#empty h1 {
+  max-width: 34ch;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  text-wrap: balance;
 }
-#views [aria-current] .row {
-  margin-right: 4px;
+#empty p {
+  max-width: 52ch;
+  margin: 6px 0 20px;
+  color: var(--muted);
 }
 .start {
-  display: none;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 4px 8px 8px;
-}
-[aria-current] .start {
   display: flex;
-}
-.start:not(:has(button:not([hidden]))) {
-  padding: 0;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .start button {
-  height: 26px;
-  padding: 0 9px;
-  background: var(--chosen);
+  height: 34px;
+  padding: 0 16px;
+  background: var(--raised);
   color: var(--text);
 }
-.start button:hover:not(:disabled) {
-  background: #3a3f47;
+.start button:first-child {
+  background: var(--text);
+  color: var(--terminal);
+  font-weight: 600;
+}
+.start button:first-child:hover:not(:disabled) {
+  background: #fff;
+  color: var(--terminal);
+}
+#menu {
+  position: fixed;
+  inset: auto;
+  min-width: 170px;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid #383c43;
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--muted);
+  box-shadow: 0 8px 24px #0008;
+}
+#menu button {
+  width: 100%;
+  height: 30px;
+  justify-content: flex-start;
+  padding: 0 10px;
+  color: var(--text);
 }
 
 /* Terminals */

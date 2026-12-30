@@ -7,6 +7,8 @@ import {
   focus,
   term,
   fitVisible,
+  arrange,
+  enterSpace,
   openPage,
   openPane,
   setup,
@@ -132,6 +134,46 @@ function shell(direction) {
   const name = shellName(new Set([...data.terminals, ...Object.keys(data.actions), ...openingShells]));
   openingShells.add(name);
   return openPane(name, 'shell', direction).finally(() => openingShells.delete(name));
+}
+/** Opens a terminal: in a row one of its actions, elsewhere a shell. */
+async function add() {
+  const choices = rail?.choices();
+  if (!choices) return shell();
+  const menu = $('menu');
+  menu.replaceChildren(
+    ...choices.map(({ title, go }) => {
+      const button = document.createElement('button');
+      button.textContent = title;
+      button.onclick = () => {
+        menu.hidePopover();
+        go();
+      };
+      return button;
+    }),
+  );
+  if (!choices.length) menu.textContent = 'Everything of this row is open.';
+  const { left, bottom } = $('new').getBoundingClientRect();
+  menu.style.left = left + 'px';
+  menu.style.top = bottom + 4 + 'px';
+  menu.showPopover();
+  menu.querySelector('button')?.focus();
+}
+/** What stands where terminals would, with what can be started there. */
+function showEmpty(key) {
+  const empty = $('empty');
+  const row = rail?.enter(key);
+  empty.querySelector('h1').textContent = row?.title ?? 'No terminal is open';
+  empty.querySelector('p').textContent = row?.detail ?? '';
+  const choices = row?.choices ?? [{ title: 'Open a shell', go: () => shell().catch(fail) }];
+  empty.querySelector('.start').replaceChildren(
+    ...choices.map(({ title, go }) => {
+      const button = document.createElement('button');
+      button.textContent = title;
+      button.onclick = go;
+      return button;
+    }),
+  );
+  enterSpace(key);
 }
 const checking = new Set();
 function checkButton(name, probe, report) {
@@ -406,7 +448,13 @@ function searchCommands() {
     const target = $(id);
     add(target.title, 'Workspace', () => target.click());
   }
-  for (const name of data.terminals) add(name, 'Session', () => openPane(name, 'attach').catch(fail));
+  const ofRows = rail?.placed() ?? new Set();
+  for (const name of data.terminals)
+    if (!ofRows.has(name)) add(name, 'Session', () => openPane(name, 'attach').catch(fail));
+  if (active && !active.page && !active.done && !data.direct) {
+    const { name } = active;
+    add('Stop ' + active.tab.button.textContent, 'Session', () => api.stop(name).then(refresh).catch(fail));
+  }
   for (const { label, kind, go } of rail?.items() ?? []) add(label, kind, go);
   const live = new Set(data.terminals);
   for (const [name, action] of Object.entries(data.actions)) {
@@ -444,7 +492,7 @@ query.onkeydown = (e) => {
 async function load() {
   if (api.view) {
     const module = await import('./views.js');
-    rail = module.createRail({ api, openPage, openPane, start, sessionPanes, focus, fail, refresh });
+    rail = module.createRail({ api, arrange, enterSpace, openPage, openPane, start, sessionPanes, focus, fail, showEmpty });
   }
   // Only the first list reply carries the requested layout and session.
   let starting = true, sessionsChanged = false;
@@ -474,7 +522,9 @@ async function load() {
     report: message,
     fail,
     shell,
+    add,
     onFocus: (pane) => rail?.focus(pane),
+    onEmpty: (key) => showEmpty(key),
   });
   if (data.initial.url) await go(data.initial.url).catch(fail);
   const { session, layout: layoutName } = data.initial;

@@ -12,16 +12,58 @@ export function openPage(view, row) {
     const el = element('div', 'page');
     tab.root.append(el);
     pane = { page, tab, el };
+    tab.first = tab.last = pane;
     pages.set(page, pane);
     api.page(page, row.page);
   }
+  // Its server can have started again somewhere else.
+  else if (pane.address !== row.page) {
+    api.page(page);
+    api.page(page, row.page);
+  }
+  pane.address = row.page;
   pane.name = row.title;
   focus(pane);
+}
+/** What belongs together: the terminals of one row, a page, or all that belong to no row. Its tabs are shown alone. */
+export const spaceOf = ({ page, tab }) => {
+  const context = tab.first?.context;
+  return page ?? (context ? JSON.stringify([context.view, context.rowId]) : '');
+};
+const tabs = new Set();
+const lastIn = new Map();
+let space = '';
+export function arrange() {
+  if (active) space = spaceOf(active);
+  for (const tab of tabs) tab.button.hidden = spaceOf(tab.last) !== space;
+}
+function leave() {
+  if (!active) return;
+  active.el.classList.remove('focused');
+  active.tab.root.hidden = true;
+  active.tab.button.classList.remove('current');
+  document.querySelector('.row.active')?.classList.remove('active');
+  active = term = null;
+}
+/** Shows what was used last of these. False when nothing of it is open. */
+export function enterSpace(key) {
+  const last = lastIn.get(key);
+  if (last && tabs.has(last.tab)) focus(last);
+  else {
+    leave();
+    space = key;
+    arrange();
+    host.hidden = true;
+    $('empty').hidden = false;
+    report('');
+    layout();
+  }
+  return !!active;
 }
 const panes = new Map();
 export let active;
 export let term;
-let refresh, layout, direct, hosted, report, onFocus;
+let refresh, layout, direct, hosted, report, onFocus, onEmpty;
 function element(type, cls) {
   const el = document.createElement(type);
   el.className = cls;
@@ -39,20 +81,19 @@ export function fitVisible() {
   }
 }
 export function focus(pane, keyboard = true) {
-  active?.el.classList.remove('focused');
-  if (active && active.tab !== pane.tab) {
-    active.tab.root.hidden = true;
-    active.tab.button.classList.remove('current');
-  }
+  if (active?.tab !== pane.tab) leave();
+  else active.el.classList.remove('focused');
   active = pane;
   term = pane.term;
+  host.hidden = false;
+  $('empty').hidden = true;
   const { tab } = pane;
   tab.last = pane;
   tab.root.hidden = false;
   tab.button.classList.add('current');
-  tab.button.textContent = tab.button.title = pane.context
-    ? pane.context.rowId + ' · ' + pane.context.run
-    : pane.name;
+  tab.button.textContent = tab.button.title = pane.context ? pane.context.title || pane.context.run : pane.name;
+  arrange();
+  lastIn.set(space, pane);
   tab.button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   pane.el.classList.add('focused');
   for (const row of document.querySelectorAll('.row'))
@@ -69,6 +110,7 @@ function newTab() {
   const button = element('button', 'tab-button');
   const tab = { root, button };
   button.onclick = () => focus(tab.last);
+  tabs.add(tab);
   host.append(root);
   $('tabs').append(button);
   return tab;
@@ -154,6 +196,7 @@ async function open(name, mode, direction, context, inputs) {
   const el = element('div', 'pane');
   const tab = target ? target.tab : newTab();
   const pane = { name, context, tab, el, queued: [] };
+  tab.first ??= pane;
   // The select reply and attached event can arrive in either order.
   const attached = new Promise((resolve) => {
     pane.connected = resolve;
@@ -163,7 +206,6 @@ async function open(name, mode, direction, context, inputs) {
     if (target) target.tab.root.classList.remove('zoom');
     if (target) divide(target.el, el, direction);
     else tab.root.append(el);
-    if (active && active.tab !== tab) active.tab.root.hidden = true;
     const { terminal, fit } = createTerminal({
       place: el,
       answered: hosted,
@@ -180,7 +222,8 @@ async function open(name, mode, direction, context, inputs) {
       if (active !== pane) focus(pane, false);
     };
     focus(pane);
-    await api.select(name, mode, terminal.cols, terminal.rows, context, inputs);
+    // One that runs knows its row already.
+    await api.select(name, mode, terminal.cols, terminal.rows, mode === 'open' ? context : undefined, inputs);
     await attached;
   } catch (e) {
     remove(pane);
@@ -193,6 +236,7 @@ async function open(name, mode, direction, context, inputs) {
 }
 function remove(pane) {
   const { el, tab } = pane;
+  const from = spaceOf(pane);
   if (pane.page) {
     api.page(pane.page);
     pages.delete(pane.page);
@@ -204,17 +248,18 @@ function remove(pane) {
   if (parent === tab.root) {
     tab.button.remove();
     tab.root.remove();
+    tabs.delete(tab);
+    if (active === pane) active = term = null;
   } else {
     const other = parent.firstElementChild === el ? parent.lastElementChild : parent.firstElementChild;
     parent.replaceWith(other);
     next = [...panes.values()].find((p) => other.contains(p.el));
   }
-  next ??= [...panes.values()].at(-1) ?? [...pages.values()].at(-1);
+  const open = [...panes.values()];
+  next ??= open.findLast((p) => spaceOf(p) === from);
+  if (!next && (pane.page || !from)) next = open.findLast((p) => !spaceOf(p)) ?? open.at(-1);
   if (next) focus(next);
-  else {
-    active = term = null;
-    report('Use + to open a terminal');
-  }
+  else onEmpty(pane.page ? '' : from);
 }
 async function closePane() {
   if (!active || pending) return;
@@ -227,7 +272,7 @@ async function closePane() {
 }
 function cycle(tabs, step) {
   if (!active || pending) return;
-  const list = tabs ? [...$('tabs').children] : [...active.tab.root.querySelectorAll('.pane')];
+  const list = tabs ? [...$('tabs').children].filter((button) => !button.hidden) : [...active.tab.root.querySelectorAll('.pane')];
   if (!list.length) return;
   const index = list.indexOf(tabs ? active.tab.button : active.el);
   const next = list[(index + step + list.length) % list.length];
@@ -235,7 +280,7 @@ function cycle(tabs, step) {
   else focus([...panes.values()].find((p) => p.el === next));
 }
 export function setup(options) {
-  ({ refresh, layout, direct, hosted, report, onFocus } = options);
+  ({ refresh, layout, direct, hosted, report, onFocus, onEmpty } = options);
   const mac = navigator.platform.startsWith('Mac');
   const prefix = mac ? '⌘' : 'Ctrl+Alt+';
   function bind(id, shortcut, action) {
@@ -245,7 +290,7 @@ export function setup(options) {
   }
   bind('right', 'D', () => options.shell('right'));
   bind('down', 'Shift+D', () => options.shell('down'));
-  bind('new', 'T', () => options.shell());
+  bind('new', 'T', options.add);
   bind('dismiss', 'W', closePane);
   bind('zoom', 'Shift+Enter', async () => {
     if (!active || !active.tab.root.querySelector('.group')) return;

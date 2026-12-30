@@ -262,7 +262,8 @@ async function run() {
     {const q=document.getElementById('query');q.value='watch';q.dispatchEvent(new Event('input'))}`);
   await until(() => !win.contentView.children[0].getVisible());
   assert.equal(await js("document.querySelector('#matches button')?.innerText.includes('Session')"), true);
-  assert.equal(await js("document.querySelectorAll('#matches button').length"), 2);
+  // The session, its check, and what stops it where it outlives the window.
+  assert.equal(await js("document.querySelectorAll('#matches button').length"), direct && !hosted ? 2 : 3);
   await js("document.getElementById('query').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))");
   await until(() => win.contentView.children[0].getVisible());
   assert.equal(win.contentView.children[0].webContents, page);
