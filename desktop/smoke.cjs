@@ -36,10 +36,11 @@ const hosted = process.platform === 'win32' && process.env.UTH_DIRECT_PTY !== '1
 if (process.platform !== 'win32') process.env.SHELL = '/bin/sh';
 let approve = false;
 dialog.showMessageBoxSync = () => (approve ? 1 : 0);
-let win, rowSession, offered, choice;
+let win, rowSession, offered, choice, offeredPoint;
 async function run() {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + server.address().port + '/';
+  if (!restoring) writeFileSync(join(root, 'appearance.json'), '{bad');
   const program = require('./fixture.cjs')(url);
   const brand = { title: 'Örnek <studio>', icon: 'app folder/logo.png' };
   mkdirSync(join(root, 'app folder'), { recursive: true });
@@ -74,7 +75,7 @@ async function run() {
         },
         tool: {
           title: 'Tool',
-          icon: 'clock',
+          icon: preset ? 'settings' : 'clock',
           argv: ['node', '-e', 'console.log(process.argv[1])', JSON.stringify({ rows: [{ id: 'tool', title: 'Tool', page: url + 'tool', needs: 'Look' }] })],
         },
       },
@@ -179,7 +180,8 @@ async function run() {
   assert(win, 'Desktop entry point did not open a workspace');
   // What the person takes from a menu of the system.
   Menu.buildFromTemplate = (items) => ({
-    popup({ callback }) {
+    popup({ callback, x, y }) {
+      if (x !== undefined) offeredPoint = { x, y };
       offered = items.flatMap(({ label, type, submenu }) => submenu?.map((one) => label + ' ' + one.label) ?? label ?? type);
       items.flatMap((item) => item.submenu ?? item).find(({ label }) => label && label === choice)?.click();
       callback();
@@ -227,6 +229,11 @@ async function run() {
     assert.equal(await js("document.querySelector('#rail header').textContent.trim()"), 'UTH Workspace');
   }
   console.log('Window and rail branding PASS');
+  if (restoring) {
+    assert.deepEqual(await js('workspace.appearance()'), require('./test.cjs').chosen);
+    assert(Math.abs(wc.zoomFactor - 1.15) < 0.001);
+    await js('workspace.appearance(null)');
+  } else assert.equal(await js('workspace.appearance().then(v=>v.theme)'), 'dark');
   if (restoring) {
     await until(() => js("!document.body.inert && document.querySelectorAll('.pane').length===4"));
     assert.equal(await js("document.querySelector('.tab-button.current').dataset.name"), 'shell-2');
@@ -337,6 +344,7 @@ async function run() {
   assert.equal(local.getBounds().width, await js("Math.floor(document.getElementById('terminal').getBoundingClientRect().width)"));
   assert(await js("import('./panes.js').then(m => m.snapshot().panes.every(p => p.name !== 'Local page'))"));
   await local.webContents.executeJavaScript('window.marker = 1');
+  await require('./test.cjs').appearance({ win, root, js, until, local, preset, point: () => offeredPoint });
   await js("document.getElementById('ask').showModal()");
   await until(() => !local.getVisible());
   await js("document.getElementById('ask').close();document.getElementById('home').click()");
@@ -566,6 +574,8 @@ async function run() {
   assert.deepEqual(await js("[...document.querySelectorAll('.tab-button:not([hidden])')].slice(-2).map((tab) => tab.textContent)"), ['Shell', 'Shell 2']);
   console.log('Queued shell tabs PASS');
   await require('./test.cjs').filters({ root, js, until, wc });
+  if (preset) await js('workspace.appearance(' + JSON.stringify(require('./test.cjs').chosen) + ')');
+  else await require('./test.cjs').looks({ win, root, js, until, delay });
   assert.deepEqual(errors, []);
   const closed = new Promise((resolve) => win.once('closed', resolve));
   win.close();

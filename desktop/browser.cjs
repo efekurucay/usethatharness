@@ -15,19 +15,22 @@ function allowed(value) {
 function browser(win, notify, page = false) {
   let view, rect, profile, origin;
   function layout(next) {
-    if (!next || ![next.x, next.y, next.width, next.height].every(Number.isSafeInteger)) return;
+    if (!next || ![next.x, next.y, next.width, next.height].every(Number.isFinite)) return;
     rect = next;
     if (!view) return;
     const [width, height] = win.getContentSize();
-    const x = Math.max(page ? 0 : 320, rect.x),
-      y = Math.max(page ? 44 : 48, rect.y);
+    const scale = win.webContents.zoomFactor;
+    const dip = (n) => Math.round(n * scale);
+    const x = dip(Math.max(page ? 0 : 320, rect.x)),
+      y = dip(Math.max(page ? 44 : 48, rect.y));
+    if (view.webContents.zoomFactor !== scale) view.webContents.setZoomFactor(scale);
     view.setVisible(rect.width > 0 && rect.height > 0);
     if (!rect.width || !rect.height) return;
     view.setBounds({
       x,
       y,
-      width: Math.max(0, Math.min(width - x, rect.width)),
-      height: Math.max(0, Math.min(height - y, rect.height)),
+      width: Math.max(0, Math.min(width - x, dip(rect.x + rect.width) - x)),
+      height: Math.max(0, Math.min(height - y, dip(rect.y + rect.height) - y)),
     });
   }
   function close() {
@@ -51,6 +54,7 @@ function browser(win, notify, page = false) {
     view = new WebContentsView({
       webPreferences: {
         session: profile,
+        zoomFactor: win.webContents.zoomFactor,
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
@@ -91,7 +95,10 @@ function browser(win, notify, page = false) {
     for (const event of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading'])
       wc.on(event, update);
     let tries = 0;
-    wc.on('did-finish-load', () => (tries = 0));
+    wc.on('did-finish-load', () => {
+      tries = 0;
+      layout(rect);
+    });
     wc.on('did-fail-load', (_e, code, desc, _url, main) => {
       // Its server may only just be starting.
       if (page && main && code !== -3 && tries++ < 5) setTimeout(() => !wc.isDestroyed() && wc.reload(), 1000);

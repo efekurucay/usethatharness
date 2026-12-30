@@ -6,6 +6,34 @@ import { WebglAddon } from './node_modules/@xterm/addon-webgl/lib/addon-webgl.mj
 import { BACKGROUND, FOREGROUND, LINES, resize } from './host/screen.js';
 export { resize };
 
+const fallback = "'Cascadia Mono', Menlo, Consolas, monospace";
+let options = {
+  fontFamily: fallback,
+  fontSize: 13,
+  theme: { background: BACKGROUND, foreground: FOREGROUND, cursor: FOREGROUND },
+};
+export function terminalStyle({ fontSize, fontFamily, cursorBlink }, light) {
+  const colors = light
+    ? ['#202637', '#b52438', '#167039', '#865604', '#175db2', '#803da9', '#006a78', '#515a6a',
+       '#646e7d', '#cc2842', '#057d4d', '#986100', '#2448ce', '#9936a5', '#007680', '#3b4351']
+    : ['#929ba9', '#f08a7c', '#7fc393', '#eeb04f', '#74b0e4', '#c69aee', '#73c9ca', '#d9dfe6',
+       '#b4bfce', '#ffaaa1', '#a4e3b2', '#ffd480', '#a1ceff', '#dfb9ff', '#94efef', '#ffffff'];
+  const foreground = light ? '#252b36' : FOREGROUND;
+  const background = light ? '#ffffff' : BACKGROUND;
+  const theme = { background, foreground, cursor: foreground, cursorAccent: background };
+  const names = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'];
+  names.forEach((name, i) => {
+    theme[name] = colors[i];
+    theme['bright' + name[0].toUpperCase() + name.slice(1)] = colors[i + 8];
+  });
+  const family = fontFamily.trim();
+  options = {
+    fontSize, cursorBlink, theme,
+    fontFamily: (family ? JSON.stringify(family) + ', ' : '') + fallback,
+  };
+  return options;
+}
+
 /** What a pane draws with. `answered`: what programs ask a terminal is answered elsewhere, once. */
 export function createTerminal({ place, input, link, answered }) {
   const open = (event, url) => {
@@ -13,9 +41,7 @@ export function createTerminal({ place, input, link, answered }) {
   };
   const terminal = new Terminal({
     ...LINES,
-    fontFamily: "'Cascadia Mono', Menlo, Consolas, monospace",
-    fontSize: 13,
-    theme: { background: BACKGROUND, foreground: FOREGROUND, cursor: FOREGROUND },
+    ...options,
     // The text of such a link can name another address than it opens.
     linkHandler: {
       activate: open,

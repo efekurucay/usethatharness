@@ -60,6 +60,9 @@
       <button id="home" title="Terminals of the project folder">
         <svg class="icon" viewBox="0 0 24 24"><use href="#prompt" /></svg><span>Terminals</span>
       </button>
+      <button id="settings-button" hidden>
+        <svg class="icon" viewBox="0 0 24 24"><use href="#settings" /></svg><span>Settings</span>
+      </button>
     </nav>
     <aside id="rail">
       <header>UTH <span>Workspace</span></header>
@@ -90,6 +93,10 @@
         <button id="sidebar" title="Toggle sidebar" aria-controls="rail" aria-expanded="true">
           <svg class="icon" viewBox="0 0 24 24"><use href="#side" /></svg>
         </button>
+        <div id="settings-tabs" role="tablist" aria-label="Settings" hidden>
+          <button role="tab" id="project-tab" aria-controls="terminal"><span></span></button>
+          <button role="tab" id="appearance-tab" aria-controls="appearance">Appearance</button>
+        </div>
         <h1 id="place" hidden></h1>
         <div id="tabs" role="tablist" aria-label="Terminals">
           <button id="about" class="tab-button" role="tab" title="Overview">Overview</button>
@@ -104,6 +111,42 @@
           <svg class="icon" viewBox="0 0 24 24"><use href="#globe" /></svg>
         </button>
       </header>
+      <div id="appearance" aria-label="Appearance" role="tabpanel" hidden>
+        <div>
+          <div class="heading"><h1>Appearance</h1><button id="reset-look">Reset</button></div>
+          <h2>Window</h2>
+          <div class="card">
+            <label><span>Theme<small>System follows your device.</small></span>
+              <select name="theme" aria-label="Theme"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select>
+            </label>
+            <label><span>Text size<small>Scale the window and project pages.</small></span>
+              <select name="size" aria-label="Text size"><option>Small</option><option>Normal</option><option>Large</option></select>
+            </label>
+            <label><span>Accent<small>Highlight focus, selected places and primary buttons.</small></span>
+              <select name="accent" aria-label="Accent"><option>Blue</option><option>Violet</option><option>Green</option><option>Orange</option><option>Grey</option></select>
+            </label>
+          </div>
+          <h2>List</h2>
+          <div class="card">
+            <label><span>Density<small>Compact keeps titles on one line.</small></span>
+              <select name="density" aria-label="List density"><option>Comfortable</option><option>Compact</option></select>
+            </label>
+          </div>
+          <h2>Terminal</h2>
+          <div class="card">
+            <label><span>Font size<small>Choose between 10 and 20 pixels.</small></span>
+              <input name="fontSize" aria-label="Font size" type="number" min="10" max="20" required />
+            </label>
+            <label><span>Font family<small>Use an installed font or leave blank for the default.</small></span>
+              <input name="fontFamily" aria-label="Font family" maxlength="128" placeholder="Cascadia Mono" spellcheck="false" />
+            </label>
+            <label><span>Cursor blinking<small>Blink while the terminal has focus.</small></span>
+              <input name="cursorBlink" aria-label="Cursor blinking" role="switch" type="checkbox" />
+            </label>
+            <div id="sample"><span>$</span> run checks<br /><span>✓</span> All checks passed <i></i></div>
+          </div>
+        </div>
+      </div>
       <div id="terminal"></div>
       <div id="overview" hidden></div>
       <footer hidden><span id="state" role="status"></span></footer>

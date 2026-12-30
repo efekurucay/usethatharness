@@ -2622,6 +2622,7 @@ fn workspace_view_refresh_and_needs() {
     let tag = serde_json::json!({"title":"Status","text":"İ".repeat(128)});
     let mut row = serde_json::json!({
         "id":"a", "title":"Build", "group":"x".repeat(256),
+        "status":{"text":"İ".repeat(128),"tone":"active"},
         "parent":"p".repeat(128), "tags":vec![tag.clone(); 8]
     });
     let save = |row: &Value| {
@@ -2630,10 +2631,20 @@ fn workspace_view_refresh_and_needs() {
     };
     save(&row);
     let result = c.call(&view);
-    for key in ["group", "parent", "tags"] {
+    for key in ["group", "parent", "tags", "status"] {
         assert_eq!(result["rows"][0][key], row[key]);
     }
     for (key, bad) in [
+        ("status", Value::Null),
+        ("status", serde_json::json!(["text", "ready"])),
+        ("status", serde_json::json!({"text":2,"tone":"ready"})),
+        ("status", serde_json::json!({"text":"a","tone":{"ready":null}})),
+        ("status", serde_json::json!({"text":"a","tone":"done","other":"b"})),
+        ("status", serde_json::json!({"text":"Ready"})),
+        ("status", serde_json::json!({"text":" ","tone":"ready"})),
+        ("status", serde_json::json!({"text":"a\n","tone":"ready"})),
+        ("status", serde_json::json!({"text":"İ".repeat(129),"tone":"done"})),
+        ("status", serde_json::json!({"text":"Ready","tone":"blue"})),
         ("group", Value::Null),
         ("group", " ".into()),
         ("group", "x".repeat(257).into()),

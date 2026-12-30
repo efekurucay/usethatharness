@@ -86,6 +86,12 @@ struct Row {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
+    status: Option<BTreeMap<String, String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     group: Option<String>,
     #[serde(
         default,
@@ -326,6 +332,17 @@ pub(super) fn read(dir: &Path, project: &Manifest, name: &str) -> Result<Output>
                     .iter()
                     .all(|l| !l.title.trim().is_empty() && web(&l.url)),
             "Invalid view row facts or links"
+        );
+        ensure!(
+            row.status.as_ref().is_none_or(|s| {
+                s.len() == 2
+                    && s.get("text").is_some_and(|text| plain(text, 256))
+                    && matches!(
+                        s.get("tone").map(String::as_str),
+                        Some("quiet" | "ready" | "active" | "review" | "waiting" | "done" | "wrong")
+                    )
+            }),
+            "Invalid view row status"
         );
         ensure!(
             row.needs.as_ref().is_none_or(|s| plain(s, 256)),

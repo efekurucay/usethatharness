@@ -8,6 +8,13 @@ function element(tag, text, className) {
   if (className) node.className = className;
   return node;
 }
+export function labelStatus(node, value) {
+  if (!value) return;
+  const label = element('em', value.text, 'status');
+  label.dataset.tone = value.tone;
+  label.title = value.text;
+  node.prepend(label);
+}
 export function icon(id) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'icon ' + id);
@@ -58,7 +65,7 @@ function sectionsOf(items) {
     if (item.parent) item.parent.children.push(item);
     else sections.get(title).push(item);
     const { row } = item;
-    item.search = normalize([row.title, row.id, row.detail, title, row.group,
+    item.search = normalize([row.title, row.id, row.detail, row.status?.text, title, row.group,
       ...(row.tags ?? []).flatMap((tag) => [tag.title, tag.text])].join('\n'));
   }
   for (const item of items) {
@@ -172,12 +179,17 @@ function rowList(group, heading, list, key) {
     showChoices();
     filter();
   }
+  const tones = new Map();
+  function dot(node, title, text) {
+    if (title === 'Status' && tones.has(text)) node.dataset.tone = tones.get(text);
+  }
   function showChoices() {
     chips.replaceChildren();
     for (const [title, values] of choices)
       for (const text of values) {
         const label = title + ': ' + text;
         const chip = element('button');
+        dot(chip, title, text);
         chip.append(element('span', label), '×');
         chip.setAttribute('aria-label', 'Remove ' + label);
         chip.onclick = () => {
@@ -199,6 +211,9 @@ function rowList(group, heading, list, key) {
     (toggle.hidden ? heading : line.hidden ? toggle : query).focus();
   };
   function facets(items) {
+    tones.clear();
+    for (const { row } of items)
+      if (row.status) tones.set(row.status.text, row.status.tone);
     const titles = new Map();
     for (const { row } of items)
       for (const { title, text } of row.tags ?? []) {
@@ -209,9 +224,10 @@ function rowList(group, heading, list, key) {
       }
     tagged = !!titles.size;
     const next = JSON.stringify([...titles].map(([title, values]) =>
-      [title, [...values].map(([text, ids]) => [text, ids.size])]));
+      [title, [...values].map(([text, ids]) => [text, ids.size, title === 'Status' && tones.get(text)])]));
     if (signature === next) return;
     signature = next;
+    showChoices();
     const focused = document.activeElement;
     const open = menus.querySelector(':popover-open');
     const top = open?.scrollTop;
@@ -235,6 +251,7 @@ function rowList(group, heading, list, key) {
         input.checked = choices.get(title)?.includes(text) ?? false;
         input.onchange = () => select(title, text, input.checked);
         const label = element('label');
+        dot(label, title, text);
         label.append(input, element('span', text), element('span', ids.size));
         menu.append(label);
       }
@@ -387,6 +404,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
   async function enter(key) {
     // Another place chosen while terminals open is the one that counts.
     const mine = ++entered;
+    if (key === 'appearance') return enterSpace(key);
     const at = key ? find(key) : undefined;
     if (at?.row.page) return openPage(at.name, at.row);
     const open = new Set([...sessionPanes()].filter((p) => !p.done).map((p) => p.name));
@@ -403,8 +421,12 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
   /** What is in front, for a project that keeps account of it. */
   function tellPlace() {
     if (!counts || !api.at) return;
+    if (here === 'appearance') {
+      if (told !== here) api.at(null);
+      told = here;
+      return;
+    }
     const at = here && find(here);
-    // Not read yet.
     if (here && !at) return;
     const place = at ? { view: at.name, id: at.row.id, title: at.row.title } : { view: '', id: '', title: '' };
     const next = JSON.stringify(place);
@@ -453,7 +475,8 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
         const open = group.querySelector('.place');
         if (count) open.dataset.state = 'blocked';
         else delete open.dataset.state;
-        if (items.some(({ row }) => keyOf(name, row.id) === here)) open.setAttribute('aria-current', 'true');
+        if ((here === 'appearance' && group.dataset.icon === 'settings') ||
+            items.some(({ row }) => keyOf(name, row.id) === here)) open.setAttribute('aria-current', 'true');
         else open.removeAttribute('aria-current');
         continue;
       }
@@ -465,6 +488,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     const home = $('home');
     const lists = $('lists');
     const page = wide(here);
+    $('settings-button').ariaCurrent = here === 'appearance' ? 'true' : null;
     for (const [button, current] of [[home, !here], [lists, here && !page]])
       if (current) button.setAttribute('aria-current', 'true');
       else button.removeAttribute('aria-current');
@@ -487,7 +511,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
   const choose = async (entries, point) =>
     entries[await api.menu(entries.map(({ label, under }) => (under ? [under, label] : label ?? null)), point)]?.go();
   /** A page of the project itself, which has no use for the lists beside it. */
-  const wide = (key) => [...rows].some(([group, { name, items }]) =>
+  const wide = (key) => key === 'appearance' || [...rows].some(([group, { name, items }]) =>
     group.hasAttribute('data-icon') && items.some(({ row }) => keyOf(name, row.id) === key));
   async function menuOf(view, row, point) {
     const entries = [
@@ -526,8 +550,16 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
         await load();
         const row = rows.get(group)?.items[0]?.row;
         if (row) return enter(keyOf(name, row.id)).catch(fail);
+        if (view.icon === 'settings') await enter('appearance');
         fail(Error(view.title + ' could not be read. Check the project command.'));
       };
+      if (view.icon === 'settings') {
+        $('project-tab').onclick = () => {
+          const row = rows.get(group)?.items[0]?.row;
+          if (row) enter(keyOf(name, row.id)).catch(fail);
+          else open.click();
+        };
+      }
       group.append(open, list);
       list.hidden = true;
     } else group.append(reload);
@@ -583,7 +615,9 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
           const tag = element('small');
           const marks = element('i');
           const about = row.needs ?? row.detail;
-          show.append(element('strong', row.title), tag, element('span', about, row.needs ? 'needs' : ''), marks);
+          const detail = element('span', about, row.needs ? 'needs' : '');
+          labelStatus(detail, row.status);
+          show.append(element('strong', row.title), tag, detail, marks);
           show.onclick = () => enter(keyOf(name, row.id)).catch(fail);
           card.oncontextmenu = (event) => {
             event.preventDefault();
@@ -753,6 +787,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
         // As the project wrote them.
         const views = (data.viewOrder ?? []).map((name) => [name, data.views[name]]);
         const list = views.find(([, { icon }]) => !icon)?.[1];
+        $('settings-button').hidden = !api.appearance || views.some(([, view]) => view.icon === 'settings');
         $('lists').hidden = !list;
         $('lists').lastElementChild.textContent = $('lists').title = list?.title ?? '';
         first = Promise.all(

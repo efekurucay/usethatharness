@@ -79,6 +79,11 @@ function element(type, cls) {
   el.className = cls;
   return el;
 }
+export function styleTerminals(options) {
+  const terminals = new Set([...panes.values()].map((pane) => pane.term));
+  if (pending?.term) terminals.add(pending.term);
+  for (const terminal of terminals) terminal.options = options;
+}
 export function fitVisible() {
   if (!active) return;
   for (const pane of panes.values()) {
@@ -441,7 +446,7 @@ export function setup(options) {
   window.addEventListener(
     'keydown',
     (e) => {
-      if ($('palette').open || e.target === $('url') || !(mac ? e.metaKey : e.ctrlKey && (e.altKey || (e.shiftKey && ['KeyT', 'KeyW'].includes(e.code))))) return;
+      if (!$('appearance').hidden || $('palette').open || e.target === $('url') || !(mac ? e.metaKey : e.ctrlKey && (e.altKey || (e.shiftKey && ['KeyT', 'KeyW'].includes(e.code))))) return;
       if (document.querySelector('dialog[open]')) return;
       // AltGr is told as Ctrl and Alt together: on a Turkish keyboard this is how ~ is typed.
       if (e.getModifierState('AltGraph')) return;

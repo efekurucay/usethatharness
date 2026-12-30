@@ -238,6 +238,7 @@ The command has five seconds to print one JSON object up to 256 KiB. The rendere
 ```json
 { "rows": [{
   "id": "TV-1", "title": "Improve search", "detail": "3 repositories, 2 changed",
+  "status": { "text": "In progress", "tone": "active" },
   "group": "This week", "tags": [{ "title": "Status", "text": "In progress" }],
   "state": "working", "cwd": ".worktrees/TV-1", "needs": "Review the search results",
   "actions": [{ "title": "Open Claude", "run": "claude" }],
@@ -247,13 +248,17 @@ The command has five seconds to print one JSON object up to 256 KiB. The rendere
 }] }
 ```
 
+A row's optional `status` labels its detail in the list and Overview. Supply nonblank `text` without control characters (up to 256 UTF-8 bytes) and a `tone` of `quiet`, `ready`, `active`, `review`, `waiting`, `done` or `wrong`. Matching values of the `Status` tag show a coloured dot in filters. Terminal state and requests for attention are independent.
+
 The first read displays **Loading…**. Later refreshes keep the last successful rows visible.
 
 Ungrouped rows come first, then foldable `group` headings in order of first appearance. Set `parent` to a row ID in this view (up to 128 UTF-8 bytes) to nest a row under it in the same group. Missing parents and cyclic links are ignored. Supply up to eight `tags`. Group names, tag titles and values take up to 256 UTF-8 bytes each. These fields and parent IDs must be nonblank and contain no control characters.
 
-**Filter** appears for tagged lists or more than eight rows. Search titles, IDs, details, groups and tags, or check values to match any selected value per title and all selected titles. Escape clears the text, then closes the filters. Folds and tag selections persist per project and view. Search text lasts only in the window. **Ctrl Shift P** still reaches every row.
+**Filter** appears for tagged lists or more than eight rows. Search titles, IDs, details, statuses, groups and tags, or check values to match any selected value per title and all selected titles. Escape clears the text, then closes the filters. Folds and tag selections persist per project and view. Search text lasts only in the window. **Ctrl Shift P** still reaches every row.
 
 A row is a place with its own tabs. **Overview** shows its actions, `facts` (up to 32, a `state` colors one) and `links` (up to 8). Addresses must be HTTPS without credentials. Right-click the row for the same actions, a shell in its folder, its links, and actions marked `"menu": true`, which appear only there and in search. Set `"row": true` on a manifest action that means nothing without a row. It is then offered in rows only and refuses to start without `--view` and `--row`. **Copy** offers each text of `copy` (up to 12), or the ID without one.
+
+In Electron, open **Settings** at the bottom of the strip or search for **Appearance**. A view with the `settings` icon shares its title bar with the Appearance tab. Theme, window text size, accent, list density and terminal font and cursor settings apply to all open projects. **Reset** restores Dark, Normal, Blue, Comfortable, the default 13 px terminal font and a steady cursor. Missing or invalid `appearance.json` in the app's user data uses those defaults.
 
 The strip at the far left holds the places of the window: the lists of rows under the title of the first one, each view with an `icon`, and **Terminals** for those that belong to no row. Give a view an `icon` (`book`, `chart`, `clock`, `rocket` or `settings`) when it is a tool and not a list. Its button opens the page of its first row over the whole window. Views appear in the order of the manifest, `settings` always last.
 

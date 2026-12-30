@@ -3,7 +3,35 @@ const { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync } = require
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 
-if (require.main === module) run();
+if (process.versions.electron && process.argv[1] === __filename) secondWindow();
+else if (require.main === module) run();
+
+function secondWindow() {
+  const { app } = require('electron');
+  const root = process.argv[2];
+  const other = mkdtempSync(join(root, 'other-'));
+  app.setPath('userData', root);
+  app.setPath('sessionData', other);
+  writeFileSync(join(other, 'uth.workspace.json'), '{}');
+  app.whenReady().then(async () => {
+    const win = require('./main.cjs').createWorkspace(other);
+    win.removeAllListeners('ready-to-show');
+    const wc = win.webContents;
+    await new Promise((resolve) => wc.once('did-finish-load', resolve));
+    await wc.executeJavaScript(`new Promise(resolve => {
+      const node = document.documentElement;
+      const observer = new MutationObserver(() => {
+        if (node.dataset.accent === 'Green') {
+          observer.disconnect();
+          resolve();
+        }
+      });
+      observer.observe(node, {attributes:true});
+      workspace.appearance({accent:'Orange'});
+    })`);
+    app.exit(0);
+  });
+}
 
 function run() {
   // Windows keeps Chromium profile files locked until Electron exits.
@@ -272,4 +300,165 @@ module.exports.confirmation = async function ({ root, js, until, wc }) {
   await until(() => reads() > before);
   assert.equal(readFileSync(applied, 'utf8'), 'xx');
   console.log('Confirmation, cancellation, refusal, failure and retry PASS');
+};
+
+module.exports.chosen = {
+  theme: 'light', size: 'Large', accent: 'Violet', density: 'Compact',
+  fontSize: 16, fontFamily: 'Consolas', cursorBlink: true,
+};
+
+module.exports.appearance = async function ({ win, root, js, until, local, preset, point }) {
+  const assert = require('node:assert/strict');
+  const { nativeTheme } = require('electron');
+  const defaults = await js('workspace.appearance()');
+  assert.deepEqual(defaults, {
+    theme: 'dark', size: 'Normal', accent: 'Blue', density: 'Comfortable',
+    fontSize: 13, fontFamily: '', cursorBlink: false,
+  });
+  const click = (selector) => js(`document.querySelector('${selector}').click()`);
+  const watch = "import('./panes.js').then(m=>[...m.sessionPanes()].find(p=>p.name==='watch').term)";
+  await js(watch + '.then(t=>{window.kept=t})');
+  assert.equal(await js("document.getElementById('settings-button').hidden"), preset);
+  if (preset) {
+    await click('#places .place');
+    await until(() => js("document.querySelector('#project-tab[aria-selected=true]')?.innerText==='Tool'"));
+    await js("document.querySelector('#project-tab').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))");
+  } else await click('#settings-button');
+  await until(() => js("!document.querySelector('#appearance').hidden"));
+  await until(() => !local.getVisible());
+  const change = async (name, value) => {
+    await js(`{const field=document.querySelector('[name=${name}]');
+      field[field.type==='checkbox'?'checked':'value']=${JSON.stringify(value)};
+      field.dispatchEvent(new Event('input',{bubbles:true}))}`);
+    await until(() => js(`workspace.appearance().then(v=>v.${name}===${JSON.stringify(value)})`));
+  };
+  await change('fontSize', 10);
+  await change('fontSize', 20);
+  await change('accent', 'Grey');
+  await change('theme', 'system');
+  assert.equal(nativeTheme.themeSource, 'system');
+  for (const [name, value] of Object.entries(module.exports.chosen)) await change(name, value);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, 'appearance.json'))), module.exports.chosen);
+  await until(() => local.webContents.executeJavaScript("matchMedia('(prefers-color-scheme: light)').matches"));
+  assert(await js(`kept.options.fontSize===16 && kept.options.cursorBlink && kept.options.fontFamily.includes('Consolas') &&
+    kept.options.theme.background==='#ffffff' && document.documentElement.dataset.accent==='Violet' &&
+    getComputedStyle(document.querySelector('.title strong')).webkitLineClamp==='1'`));
+  if (preset) {
+    await click('#project-tab');
+    await until(() => js("document.getElementById('project-tab').ariaSelected==='true'"));
+    await click('#dismiss');
+    await until(() => win.contentView.children.length === 2);
+  }
+  await click('#views article[data-id=local] .title');
+  await until(() => local.getVisible());
+  for (const [size, scale] of [['Large', 1.15], ['Small', 0.9], ['Normal', 1]]) {
+    await js(`workspace.appearance({size:'${size}'})`);
+    const menu = await js(`(() => {
+      const button = document.querySelector('#views article .title');
+      const {left, bottom} = button.getBoundingClientRect();
+      button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+      return {x: Math.round((left + 16) * ${scale}), y: Math.round(bottom * ${scale})};
+    })()`);
+    await until(() => point()?.x === menu.x && point()?.y === menu.y);
+    for (const [index, id] of ['preview', 'terminal'].entries()) {
+      const view = win.contentView.children[index];
+      await until(async () => {
+        const rect = await js(`document.getElementById('${id}').getBoundingClientRect().toJSON()`);
+        const bounds = view.getBounds();
+        return Math.abs(view.webContents.zoomFactor - scale) < 0.001 &&
+          Object.keys(bounds).every(k => Math.abs(bounds[k] - rect[k] * scale) <= 1);
+      });
+    }
+  }
+  await js(`document.getElementById('commands').click();
+    {const q=document.getElementById('query');q.value='Appearance';q.dispatchEvent(new Event('input'))}
+    document.querySelector('#matches button').click()`);
+  assert(await js("!document.getElementById('appearance').hidden"));
+  await click('#reset-look');
+  await until(() => js('kept.options.fontSize===13 && !kept.options.cursorBlink'));
+  assert.deepEqual(await js('workspace.appearance()'), defaults);
+  assert(await js(watch + `.then(t=>t===kept && Array.from({length:t.buffer.active.length},(_,i)=>
+    t.buffer.active.getLine(i).translateToString()).join('').includes('READY'))`));
+  if (!preset) {
+    const peer = require('node:child_process').spawn(process.execPath, [__filename, root], {
+      env: { ...process.env, UTH_DIRECT_PTY: '1' }, timeout: 10000, stdio: 'inherit',
+    });
+    const ended = require('node:events').once(peer, 'exit');
+    try {
+      await until(() => js("document.documentElement.dataset.accent==='Orange'"));
+      await js("workspace.appearance({accent:'Green'})");
+      assert.equal((await ended)[0], 0);
+    } finally {
+      if (peer.exitCode === null) peer.kill();
+    }
+  }
+  await js('workspace.appearance(null)');
+  await click('#views article[data-id=local] .title');
+  await until(() => local.getVisible());
+  console.log('Appearance controls, shared file, reset, page theme, bounds and terminal buffer PASS');
+};
+
+module.exports.looks = async function ({ win, root, js, until, delay }) {
+  const assert = require('node:assert/strict');
+  const folder = process.env.UTH_LOOK;
+  if (folder) require('node:fs').mkdirSync(folder, { recursive: true });
+  const click = (selector) => js(`document.querySelector('${selector}').click()`);
+  const rows = ['active', 'review', 'waiting', 'done', 'wrong', 'ready', 'quiet'].map((tone, i) => {
+    const text = ['In progress', 'In review', 'Waiting', 'Complete', 'Failed', 'Ready', 'Backlog'][i];
+    return {
+      id: 'T-' + (42 + i), title: ['Improve search results', 'Check keyboard navigation', 'Confirm translations',
+        'Update screenshots', 'Repair build', 'Review release notes', 'Organize examples'][i],
+      detail: ['Search', 'Accessibility', 'Language', 'Guide', 'Automation', 'Release', 'Guide'][i],
+      status: { text, tone }, tags: [{ title: 'Status', text }, { title: 'Area', text }],
+      facts: [{ title: 'Scope', text: 'Titles and descriptions' }, { title: 'Checks', text: '12 passed', state: 'done' }],
+      cwd: '.', actions: [{ title: 'Run checks', run: 'check' }],
+    };
+  });
+  win.setContentSize(1200, 860);
+  writeFileSync(join(root, 'rows.json'), JSON.stringify({ rows }));
+  await click('#close');
+  await click('#views details > button');
+  await until(() => js("document.querySelectorAll('#views .status').length===7"));
+  await js("document.querySelector('#rail .scroll').scrollTop=0");
+  await click('#views details:last-child summary');
+  await click('#views .filter');
+  await click('#views .facets button');
+  assert.equal(await js("document.querySelectorAll('#views .values label[data-tone]').length"), 7);
+  await click('#views .values input');
+  assert(await js("!!document.querySelector('.chips [data-tone=active]')"));
+  await js("document.querySelector('.values').hidePopover()");
+  await click('.chips button');
+  await click('#views .filter');
+  await click('#views article button');
+  await until(() => js("document.querySelector('#overview .status')?.dataset.tone==='active'"));
+  if (!folder) return;
+  const colors = Array.from({ length: 16 }, (_, i) =>
+    '\x1b[' + ((i < 8 ? 30 : 82) + i) + 'm' + ['Black', 'Red', 'Green', 'Yellow', 'Blue', 'Magenta', 'Cyan', 'White'][i % 8].padEnd(10) +
+      (i % 8 === 7 ? '\r\n' : '')).join('');
+  for (const theme of ['dark', 'light']) {
+    const shot = async (name) => {
+      await delay(240);
+      writeFileSync(join(folder, theme + '-' + name + '.png'), (await win.webContents.capturePage()).toPNG());
+    };
+    await js(`workspace.appearance({theme:'${theme}'})`);
+    await click('#views article button');
+    await shot('overview');
+    await js("workspace.appearance({density:'Compact'})");
+    await click('#views article[data-id=T-43] button');
+    await shot('list');
+    await js("workspace.appearance({density:'Comfortable'})");
+    await click('#views .filter');
+    await click('#views .facets button');
+    await shot('filter');
+    await js("document.querySelector('.values').hidePopover()");
+    await click('#views .filter');
+    await js("import('./ask.js').then(m=>{void m.sure('Run checks','Check the selected item in the project folder?', 'Run checks')})");
+    await shot('dialog');
+    await click('#ask button');
+    await click('#settings-button');
+    await shot('appearance');
+    await click('#home');
+    await js(`import('./renderer.js').then(({term})=>term.write(${JSON.stringify('\x1b[2J\x1b[H$ check colors\r\n\r\n' + colors + '\x1b[0m\r\n$ ')}))`);
+    await shot('terminal');
+  }
 };

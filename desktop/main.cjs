@@ -1,6 +1,6 @@
 const { app, clipboard, nativeImage, nativeTheme, BrowserWindow, Menu, ipcMain, dialog, powerMonitor, shell: system } = require('electron');
 const { join, basename, dirname, relative, isAbsolute, sep } = require('node:path');
-const { realpathSync, readFileSync, chmodSync, existsSync, statSync } = require('node:fs');
+const { realpathSync, readFileSync, writeFileSync, renameSync, watch, chmodSync, existsSync, statSync } = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
@@ -49,9 +49,42 @@ function projectIcon(root, icon) {
   if (!image.isEmpty()) return image;
 }
 
+const defaults = {
+  theme: 'dark', size: 'Normal', accent: 'Blue', density: 'Comfortable',
+  fontSize: 13, fontFamily: '', cursorBlink: false,
+};
+const zoom = { Small: 0.9, Normal: 1, Large: 1.15 };
+function validAppearance(value) {
+  return value && Object.keys(value).length === Object.keys(defaults).length &&
+    ['system', 'dark', 'light'].includes(value.theme) &&
+    Object.keys(zoom).includes(value.size) &&
+    ['Blue', 'Violet', 'Green', 'Orange', 'Grey'].includes(value.accent) &&
+    ['Comfortable', 'Compact'].includes(value.density) &&
+    Number.isInteger(value.fontSize) && value.fontSize >= 10 && value.fontSize <= 20 &&
+    typeof value.fontFamily === 'string' && value.fontFamily.length <= 128 &&
+    typeof value.cursorBlink === 'boolean';
+}
+
 function createWorkspace(root, initial = {}) {
-  // The menus of the system are dark with the window.
-  nativeTheme.themeSource = 'dark';
+  const directory = app.getPath('userData');
+  const preferences = join(directory, 'appearance.json');
+  function readAppearance() {
+    try {
+      const value = JSON.parse(readFileSync(preferences, 'utf8'));
+      if (validAppearance(value)) return value;
+    } catch {
+      // Missing or unreadable preferences use the same defaults.
+    }
+    return defaults;
+  }
+  let appearance = readAppearance();
+  nativeTheme.themeSource = appearance.theme;
+  const background = () => nativeTheme.shouldUseDarkColors ? '#101217' : '#ffffff';
+  const overlay = () => ({
+    color: nativeTheme.shouldUseDarkColors ? '#191b1f' : '#f4f5f7',
+    symbolColor: nativeTheme.shouldUseDarkColors ? '#b4b8bf' : '#414957',
+    height: Math.round(44 * zoom[appearance.size]),
+  });
   const cwd = realpathSync(root);
   const direct = process.env.UTH_DIRECT_PTY === '1';
   // Terminals that go on without the window: on Windows in a host of our own, elsewhere in tmux.
@@ -64,13 +97,14 @@ function createWorkspace(root, initial = {}) {
     minHeight: 540,
     show: false,
     title: 'UTH Workspace',
-    backgroundColor: '#101215',
+    backgroundColor: background(),
     ...(process.platform === 'darwin'
       ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 14 } }
       : process.platform === 'win32'
-        ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#191b1f', symbolColor: '#b4b8bf', height: 44 } }
+        ? { titleBarStyle: 'hidden', titleBarOverlay: overlay() }
         : {}),
     webPreferences: {
+      zoomFactor: zoom[appearance.size],
       preload: join(__dirname, 'preload.cjs'),
       sandbox: true,
       contextIsolation: true,
@@ -96,6 +130,39 @@ function createWorkspace(root, initial = {}) {
     ipcMain.on(key, (e, ...args) => {
       if (trusted(e)) fn(...args);
     });
+  function chrome() {
+    win.setBackgroundColor(background());
+    if (process.platform === 'win32') win.setTitleBarOverlay(overlay());
+  }
+  function apply(value) {
+    if (JSON.stringify(appearance) === JSON.stringify(value)) return;
+    const previous = appearance;
+    appearance = value;
+    if (previous.theme !== value.theme) nativeTheme.themeSource = value.theme;
+    if (previous.size !== value.size) wc.setZoomFactor(zoom[value.size]);
+    if (previous.size !== value.size || previous.theme !== value.theme) chrome();
+    notify({ type: 'appearance', value });
+  }
+  nativeTheme.on('updated', chrome);
+  // Each project runs in its own process. Atomic replacement changes the file's inode.
+  const watcher = watch(directory, (_, name) => {
+    if (!name || name === 'appearance.json') apply(readAppearance());
+  });
+  win.once('closed', () => {
+    watcher.close();
+    nativeTheme.off('updated', chrome);
+  });
+  wc.on('did-finish-load', () => wc.setZoomFactor(zoom[appearance.size]));
+  invoke('appearance', (change) => {
+    if (change === undefined) return appearance;
+    const value = change === null ? defaults : { ...readAppearance(), ...change };
+    if (!validAppearance(value)) throw Error('Invalid appearance setting');
+    const temp = preferences + '.' + process.pid + '.tmp';
+    writeFileSync(temp, JSON.stringify(value), { mode: 0o600 });
+    renameSync(temp, preferences);
+    apply(value);
+    return value;
+  });
   async function call(...args) {
     const { stdout } = await execute(cli, ['--json', 'workspace', ...args], {
       cwd,
@@ -412,7 +479,7 @@ function createWorkspace(root, initial = {}) {
       }
       Menu.buildFromTemplate(template).popup({
         window: win,
-        ...(point && { x: Math.round(point.x), y: Math.round(point.y) }),
+        ...(point && { x: Math.round(point.x * wc.zoomFactor), y: Math.round(point.y * wc.zoomFactor) }),
         // Told before the choice is.
         callback: () => setTimeout(() => resolve(-1), 200),
       });

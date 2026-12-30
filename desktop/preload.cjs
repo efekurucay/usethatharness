@@ -1,5 +1,6 @@
 const { contextBridge, ipcRenderer: ipc } = require('electron');
 contextBridge.exposeInMainWorld('workspace', {
+  appearance: (change) => ipc.invoke('appearance', change),
   project: () => ipc.invoke('project'),
   remove: (id) => ipc.invoke('remove', id),
   verify: (name, layout) => ipc.invoke('verify', name, layout),

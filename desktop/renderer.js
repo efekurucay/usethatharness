@@ -5,6 +5,7 @@ import {
   snapshot,
   focus,
   term,
+  styleTerminals,
   fitVisible,
   enterSpace,
   overview,
@@ -14,9 +15,11 @@ import {
   setup,
 } from './panes.js';
 import { ask, confirmAction } from './ask.js';
-import { createRail, markOf, icon } from './views.js';
+import { terminalStyle } from './term.js';
+import { labelStatus, createRail, markOf, icon } from './views.js';
 const api = window.workspace;
 const $ = (id) => document.getElementById(id);
+document.documentElement.classList.toggle('electron', !!api.appearance);
 let frame,
   dragging = false,
   desiredWidth,
@@ -39,10 +42,12 @@ function layout() {
     fitVisible();
     const rect = (id) => {
       const { x, y, width, height } = $(id).getBoundingClientRect();
+      const hidden = dragging || document.querySelector('dialog[open]');
+      if (api.appearance) return { x, y, width: hidden ? 0 : width, height };
       return {
         x: Math.round(x),
         y: Math.round(y),
-        width: dragging || document.querySelector('dialog[open]') ? 0 : Math.floor(width),
+        width: hidden ? 0 : Math.floor(width),
         height: Math.floor(height),
       };
     };
@@ -85,6 +90,7 @@ window.addEventListener(
       return;
     }
     if (e.getModifierState('AltGraph')) return;
+    if (!$('appearance').hidden) return;
     if (e.key === 'Escape' && e.target === $('url')) return term?.focus();
     if (!(mac ? e.metaKey : e.ctrlKey && e.altKey) || e.shiftKey || !['KeyB', 'KeyL'].includes(e.code))
       return;
@@ -188,7 +194,7 @@ function drawOverview() {
   const list = choices();
   const { cwd, facts = [], links = [], needs, title = data.app?.title ?? data.project } = row ?? {};
   const about = row ? [row.id !== title && !row.detail.includes(row.id) && row.id, row.detail].filter(Boolean).join(' · ') : data.root;
-  const next = JSON.stringify([rail?.about()?.context, title, about, needs, facts, links, cwd, list]);
+  const next = JSON.stringify([rail?.about()?.context, title, about, row?.status, needs, facts, links, cwd, list]);
   if (next === drawn && page.childElementCount) return;
   drawn = next;
   const make = (tag, text, className = '') => {
@@ -198,7 +204,9 @@ function drawOverview() {
     return node;
   };
   const body = make('div');
-  body.append(make('p', about), make('h1', title));
+  const detail = make('p', about);
+  labelStatus(detail, row?.status);
+  body.append(detail, make('h1', title));
   if (needs) body.append(make('p', needs, 'needs'));
   const starts = make('div', null, 'start');
   for (const { title, mark, runs, go } of list) {
@@ -513,6 +521,7 @@ function searchCommands() {
   // Places first. What can be done waits until it is asked for, but for what is in front.
   const items = rail?.items() ?? [];
   for (const { label, kind, go } of items.filter(({ place }) => place)) add(label, kind, go);
+  if (api.appearance) add('Appearance', 'Settings', showAppearance);
   const ofRows = rail?.placed() ?? new Set();
   for (const name of data.terminals)
     if (!ofRows.has(name)) add(data.actions[name]?.description ?? name, 'Go to', () => openPane(name, 'attach').catch(fail), name);
@@ -560,7 +569,82 @@ query.onkeydown = (e) => {
   next.scrollIntoView({ block: 'nearest' });
 };
 let remember = () => {};
+function showAppearance() {
+  rail.enter('appearance').catch(fail);
+  $('appearance').querySelector('select').focus({ preventScroll: true });
+}
+function settings(key) {
+  const own = key === 'appearance';
+  const project = Object.values(data.views ?? {}).find((view) => view.icon === 'settings');
+  const tabs = project && (own || data.views[rail.about()?.context.view] === project);
+  $('appearance').hidden = !own;
+  document.body.classList.toggle('preferences', own);
+  $('settings-tabs').hidden = !tabs;
+  if (own) $('overview').hidden = true;
+  if (tabs) {
+    $('project-tab').firstChild.textContent = project.title;
+    for (const tab of $('settings-tabs').children) {
+      const selected = (tab === $('appearance-tab')) === own;
+      tab.ariaSelected = String(selected);
+      tab.tabIndex = selected ? 0 : -1;
+    }
+  }
+  layout();
+}
+async function setupAppearance() {
+  const panel = $('appearance');
+  const light = matchMedia('(prefers-color-scheme: light)');
+  let current, palette;
+  function apply(value) {
+    const redraw = palette !== light.matches || current?.fontSize !== value.fontSize ||
+      current?.fontFamily !== value.fontFamily || current?.cursorBlink !== value.cursorBlink;
+    current = value;
+    palette = light.matches;
+    document.documentElement.dataset.accent = value.accent;
+    document.body.classList.toggle('compact', value.density === 'Compact');
+    for (const field of panel.querySelectorAll('[name]')) {
+      if (field.type === 'checkbox') field.checked = value[field.name];
+      else if (field.value !== String(value[field.name])) field.value = value[field.name];
+    }
+    layout();
+    if (!redraw) return;
+    const options = terminalStyle(value, palette);
+    styleTerminals(options);
+    $('sample').style.fontFamily = options.fontFamily;
+    $('sample').style.fontSize = value.fontSize + 'px';
+    $('sample').classList.toggle('blink', value.cursorBlink);
+  }
+  light.onchange = () => current && apply(current);
+  $('settings-button').onclick = showAppearance;
+  $('appearance-tab').onclick = () => rail.enter('appearance').catch(fail);
+  $('settings-tabs').onkeydown = (e) => {
+    if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      const next = $('settings-tabs').querySelector('[aria-selected=false]');
+      next.focus();
+      next.click();
+    }
+  };
+  const save = (change) => api.appearance(change).catch((error) => {
+    apply(current);
+    fail(error);
+  });
+  $('reset-look').onclick = () => save(null);
+  panel.oninput = ({ target }) => {
+    if (!target.validity.valid) return;
+    const value = target.type === 'checkbox' ? target.checked :
+      target.type === 'number' ? target.valueAsNumber : target.value;
+    save({ [target.name]: value });
+  };
+  panel.onfocusout = ({ target }) => {
+    if (target.validity && !target.validity.valid) target.value = current[target.name];
+  };
+  api.listen((m) => {
+    if (m.type === 'appearance') apply(m.value);
+  });
+  apply(await api.appearance());
+}
 async function load() {
+  if (api.appearance) await setupAppearance();
   if (api.view) {
     rail = createRail({ api, enterSpace, openPage, openPane, shell, start, sessionPanes, focus, fail, changed: drawOverview });
   }
@@ -599,12 +683,14 @@ async function load() {
     onFocus(pane) {
       document.body.classList.toggle('paged', !!rail?.wide(spaceOf(pane)));
       rail?.focus(pane);
+      settings(spaceOf(pane));
       remember(spaceOf(pane));
     },
     onOverview(key) {
-      document.body.classList.remove('paged');
+      document.body.classList.toggle('paged', key === 'appearance');
       rail?.at(key);
-      remember(key);
+      settings(key);
+      if (key !== 'appearance') remember(key);
       drawOverview();
     },
     confirmed: ({ name, context }) => !!data.actions[context?.run ?? name]?.confirm,
