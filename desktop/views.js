@@ -250,6 +250,8 @@ export function createRail({ api, arrange, enterSpace, openPage, openPane, start
           fragment.append(card);
           items.push({ row, tag, card });
         }
+        // One row of the same name says it all.
+        group.toggleAttribute('data-alone', items.length === 1 && items[0].row.title === view.title);
         if (!items.length) fragment.append(element('p', 'No items'));
         needed = items.some(({ row }) => row.needs);
         error.hidden = true;

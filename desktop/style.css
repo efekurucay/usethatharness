@@ -488,6 +488,12 @@ output {
   color: var(--muted);
   font-size: 12px;
 }
+#views [data-alone] {
+  margin-top: 8px;
+}
+#views [data-alone] > :is(summary, button) {
+  display: none;
+}
 #views article {
   margin-bottom: 1px;
 }
