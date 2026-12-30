@@ -354,7 +354,9 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     if (pane) return focus(pane);
     return terminals.has(name) || !context ? openPane(name, 'attach', undefined, context) : start(name, context);
   }
-  const begin = (view, row, action) => visit(action.session, contextOf(view, row, action))?.catch?.(fail);
+  const begin = (view, row, action) => action.page
+    ? openPage(view, row, action)
+    : visit(action.session, contextOf(view, row, action))?.catch?.(fail);
   function find(key) {
     for (const [group, { name, items }] of rows)
       for (const { row, card } of items) if (keyOf(name, row.id) === key) return { group, name, row, card };
@@ -365,7 +367,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       .filter((action) => !action.menu)
       .map((action) => ({
         title: action.title,
-        mark: markOf(action.run),
+        mark: action.page ? null : markOf(action.run),
         runs: terminals.has(action.session),
         go: () => begin(view, row, action),
       }));
@@ -374,15 +376,16 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
   const shown = (s) => (['done', 'error'].includes(s.state) && s.seen ? 'idle' : s.state);
   const strongest = (list) =>
     list.reduce((a, b) => (priority.indexOf(shown(b)) > (a ? priority.indexOf(shown(a)) : 0) ? b : a), undefined);
+  const sessionNames = (row) => row.actions.filter(action => action.run).map(action => action.session);
   const inRow = (view, row) => {
-    const names = new Set(row.actions.map((action) => action.session));
+    const names = new Set(sessionNames(row));
     return [...sessions.values()].filter((s) => names.has(s.name) || (s.view === view && s.rowId === row.id));
   };
   /** What runs in a row: its actions, and the shells opened beside them. */
   const running = (view, row) => {
-    const names = new Set(row.actions.map((action) => action.session));
+    const names = new Set(sessionNames(row));
     const shells = [...sessions.values()].filter((s) => !names.has(s.name) && s.view === view && s.rowId === row.id);
-    return [...row.actions.map(({ session }) => session), ...shells.map(({ name }) => name)]
+    return [...names, ...shells.map(({ name }) => name)]
       .filter((name) => terminals.has(name))
       .map((name) => ({ name, action: row.actions.find((action) => action.session === name) }));
   };
@@ -390,7 +393,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
   function ofRows() {
     const names = new Set();
     for (const { items } of rows.values())
-      for (const { row } of items) for (const { session } of row.actions) names.add(session);
+      for (const { row } of items) for (const session of sessionNames(row)) names.add(session);
     // One whose row is gone is found in the project.
     for (const s of sessions.values()) if (s.rowId && find(keyOf(s.view, s.rowId))) names.add(s.name);
     return names;
@@ -728,7 +731,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
             label: action.title + ' · ' + row.title,
             title: row.id,
             here: keyOf(name, row.id) === here,
-            kind: terminals.has(action.session) ? 'Go to' : 'Start',
+            kind: action.page ? 'Open' : terminals.has(action.session) ? 'Go to' : 'Start',
             go: () => begin(name, row, action),
           })),
         ]),
@@ -750,7 +753,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       here = key;
       if (key && !wide(key)) beside = key;
       tellPlace();
-      selected = pane?.name;
+      selected = pane?.page ? undefined : pane?.name;
       const current = sessions.get(selected);
       if (current) current.seen = true;
       schedule();

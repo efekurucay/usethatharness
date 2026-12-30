@@ -170,11 +170,22 @@ enum State {
 #[serde(deny_unknown_fields)]
 struct Button {
     title: String,
-    run: String,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    run: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    page: Option<String>,
     /// Kept in the menu of the row.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     menu: bool,
-    #[serde(skip_deserializing)]
+    #[serde(skip_deserializing, skip_serializing_if = "String::is_empty")]
     session: String,
 }
 
@@ -306,7 +317,8 @@ pub(super) fn read(dir: &Path, project: &Manifest, name: &str) -> Result<Output>
     let bytes = crate::runtime()?
         .block_on(async { tokio::time::timeout(Duration::from_secs(5), query(dir, &view.argv)).await })
         .context("View timed out")??;
-    let mut output: Output = serde_json::from_slice(&bytes).context("Invalid project view JSON")?;
+    let mut output: Output = serde_json::from_slice(&bytes)
+        .map_err(|_| anyhow::anyhow!("Invalid project view JSON"))?;
     let mut ids = BTreeSet::new();
     let mut dirs = BTreeSet::new();
     let plain = |s: &str, limit| {
@@ -365,13 +377,22 @@ pub(super) fn read(dir: &Path, project: &Manifest, name: &str) -> Result<Output>
         }
         let mut actions = BTreeSet::new();
         for button in &mut row.actions {
+            ensure!(!button.title.trim().is_empty(), "Empty view action title");
+            if let Some(page) = &button.page {
+                ensure!(
+                    button.run.is_none()
+                        && local_page(page)
+                        && actions.insert((true, &button.title)),
+                    "Invalid or duplicate view page action"
+                );
+                continue;
+            }
+            let run = button.run.as_ref().context("Missing view action")?;
             ensure!(
-                project.actions.contains_key(&button.run)
-                    && actions.insert(&button.run)
-                    && !button.title.trim().is_empty(),
+                project.actions.contains_key(run) && actions.insert((false, run)),
                 "Invalid or duplicate view action"
             );
-            let key = serde_json::to_vec(&(name, &row.id, &button.run))?;
+            let key = serde_json::to_vec(&(name, &row.id, run))?;
             button.session = format!("row-{}", &format!("{:x}", Sha256::digest(key))[..24]);
             ensure!(
                 !project.actions.contains_key(&button.session),
@@ -406,7 +427,7 @@ pub(super) fn task(
     let button = row
         .actions
         .into_iter()
-        .find(|a| a.run == name)
+        .find(|a| a.run.as_deref() == Some(name))
         .context("Action unavailable on row")?;
     let mut task = project
         .actions

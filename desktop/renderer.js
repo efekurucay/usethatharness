@@ -195,7 +195,7 @@ function drawOverview() {
   const list = choices();
   const { cwd, facts = [], links = [], needs, title = data.app?.title ?? data.project } = row ?? {};
   const about = row ? [row.id !== title && !row.detail.includes(row.id) && row.id, row.detail].filter(Boolean).join(' · ') : data.root;
-  const next = JSON.stringify([rail?.about()?.context, title, about, row?.status, needs, facts, links, cwd, list]);
+  const next = JSON.stringify([rail?.about()?.context, title, about, row?.status, needs, facts, links, cwd, list, row?.actions.map(a => a.page)]);
   if (next === drawn && page.childElementCount) return;
   drawn = next;
   const make = (tag, text, className = '') => {
@@ -212,7 +212,8 @@ function drawOverview() {
   const starts = make('div', null, 'start');
   for (const { title, mark, runs, go } of list) {
     const button = make('button', null, runs ? 'runs' : '');
-    button.append(icon(mark), title);
+    if (mark) button.append(icon(mark));
+    button.append(title);
     if (runs) button.title = 'Running. Shows its tab';
     button.onclick = go;
     starts.append(button);

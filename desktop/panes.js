@@ -19,32 +19,34 @@ export function fileTab(document) {
   tab.button.ondblclick = () => document.keep();
   return pane;
 }
-export function openPage(view, row) {
-  const page = JSON.stringify([view, row.id]);
+export function openPage(view, row, action) {
+  const target = action ?? row;
+  const space = JSON.stringify([view, row.id]);
+  const page = action ? JSON.stringify([view, row.id, action.title]) : space;
   let pane = pages.get(page);
   if (!pane) {
     const tab = newTab();
     tab.root.dataset.page = '';
     const el = element('div', 'page');
     tab.root.append(el);
-    pane = { page, tab, el };
+    pane = { page, space, tab, el };
     tab.first = tab.last = pane;
     pages.set(page, pane);
-    api.page(page, row.page);
+    api.page(page, target.page);
   }
   // Its server can have started again somewhere else.
-  else if (pane.address !== row.page) {
+  else if (pane.address !== target.page) {
     api.page(page);
-    api.page(page, row.page);
+    api.page(page, target.page);
   }
-  pane.address = row.page;
-  pane.name = row.title;
+  pane.address = target.page;
+  pane.name = target.title;
   focus(pane);
 }
 /** What belongs together: the terminals of one row, a page, or all that belong to no row. Its tabs are shown alone. */
-export const spaceOf = ({ page, tab }) => {
+export const spaceOf = ({ tab }) => {
   const context = tab.first?.context;
-  return page ?? (context ? JSON.stringify([context.view, context.rowId]) : '');
+  return tab.first?.space ?? (context ? JSON.stringify([context.view, context.rowId]) : '');
 };
 const tabs = new Set();
 const lastIn = new Map();
@@ -53,7 +55,7 @@ let uses = 0;
 /** Shows the tabs of what is in front, and of nothing else. */
 function arrange() {
   for (const tab of tabs) tab.button.hidden = spaceOf(tab.last) !== space;
-  const page = active?.page;
+  const page = active?.page === space;
   $('tabs').hidden = $('new').hidden = !!page;
   $('place').hidden = !page;
   $('place').textContent = page ? active.name : '';
@@ -129,7 +131,7 @@ export function focus(pane, keyboard = true) {
   tab.button.ariaSelected = 'true';
   tab.button.dataset.name = pane.name;
   tab.label.textContent = tab.button.title = pane.title ??= pane.page ? pane.name : titleOf(pane, tabs);
-  tab.mark.replaceChildren(icon(pane.document ? 'file-icon' : markOf(pane.context?.run ?? pane.name)));
+  if (!pane.page) tab.mark.replaceChildren(icon(pane.document ? 'file-icon' : markOf(pane.context?.run ?? pane.name)));
   arrange();
   lastIn.set(space, pane);
   tab.button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -174,7 +176,7 @@ function newTab() {
   $('tabs').append(button);
   return tab;
 }
-const inTab = (tab) => tab.last?.document ? [tab.last] : [...panes.values()].filter((pane) => pane.tab === tab);
+const inTab = (tab) => tab.last?.document || tab.last?.page ? [tab.last] : [...panes.values()].filter((pane) => pane.tab === tab);
 async function tabMenu(tab, end) {
   const pane = tab.last;
   focus(pane);
@@ -188,10 +190,9 @@ async function tabMenu(tab, end) {
   const others = [...tabs].filter((one) => one !== tab && !one.button.hidden);
   const split = tab.root.querySelector('.group');
   const entries = [
-    ['Split right', press('right')],
-    ['Split down', press('down')],
+    ...(pane.page ? [] : [['Split right', press('right')], ['Split down', press('down')]]),
     ...(split ? [[tab.root.classList.contains('zoom') ? 'Show all panes' : 'Show only this pane', press('zoom')]] : []),
-    [],
+    ...(pane.page ? [] : [[]]),
     ...(split ? [['Close pane', press('dismiss')]] : []),
     ['Close tab', end],
     ...(others.length ? [['Close other tabs', () => closePanes(others.flatMap(inTab)).catch(onError)]] : []),
@@ -354,7 +355,7 @@ export function remove(pane) {
   }
   if (!front) return arrange();
   if (next) focus(next);
-  else if (pane.page) enterSpace('');
+  else if (pane.page === from) enterSpace('');
   else overview(from);
 }
 const SHELL = /^(shell(-\d+)?|powershell|pwsh|bash|zsh)$/;

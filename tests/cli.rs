@@ -2686,12 +2686,15 @@ fn workspace_view_checks_rows_and_rereads_before_launch() {
     let row = serde_json::json!({"title":"<b>item</b>","id":"TV-1","cwd":"item one","state":"working","actions":[{"title":"Open","run":"agent"}]});
     let mut another = row.clone();
     another["id"] = "TV-2".into();
+    let page = serde_json::json!({"title":"Choose","page":"http://localhost:8000/?key=test"});
+    another["actions"].as_array_mut().unwrap().push(page.clone());
     fs::write(&file, serde_json::json!({"rows":[row,another]}).to_string()).unwrap();
     let output = c.call(&["workspace", "view", "items"]);
     assert_ne!(
         output["rows"][0]["actions"][0]["session"],
         output["rows"][1]["actions"][0]["session"]
     );
+    assert_eq!(output["rows"][1]["actions"][1], page);
     assert_eq!(output, c.call(&["workspace", "view", "items"]));
     let run = |name: &str| {
         c.cmd()
@@ -2704,6 +2707,10 @@ fn workspace_view_checks_rows_and_rereads_before_launch() {
     assert!(!run("agent").status.success());
     for bad in [
         serde_json::json!({"rows":[row,row]}),
+        serde_json::json!({"rows":[{"id":"x","title":"x","actions":[{"title":"Go"}]}]}),
+        serde_json::json!({"rows":[{"id":"x","title":"x","actions":[{"title":"Go","page":null,"run":"agent"}]}]}),
+        serde_json::json!({"rows":[{"id":"x","title":"x","actions":[{"title":"Go","page":"http://localhost","run":"agent"}]}]}),
+        serde_json::json!({"rows":[{"id":"x","title":"x","actions":[{"title":"Go","page":"http://example.com"}]}]}),
         serde_json::json!({"rows":[{"id":"x","title":"x","cwd":".."}]}),
         serde_json::json!({"rows":[{"id":"x","title":"x","actions":[{"run":"missing","title":"Run"}]}]}),
         serde_json::json!({"rows":[{"id":"x","title":"x","argv":["touch","ran"]}]}),
