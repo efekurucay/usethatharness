@@ -36,7 +36,7 @@ strip = "symbols"
 keyring = { version = "3.6.3", features = ["apple-native"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = {version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"]}
+windows-sys = {version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Threading"]}
 keyring = { version = "3.6.3", features = ["windows-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

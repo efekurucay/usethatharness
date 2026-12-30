@@ -413,7 +413,24 @@ fn program(name: &str) -> Command {
     Command::new(name)
 }
 
+/// Ctrl+C is for the command. The terminal closes with this process, which would cut the command's
+/// own way of stopping short.
+#[cfg(unix)]
 fn foreground(mut cmd: Command) -> Result<Value> {
+    use std::os::unix::process::CommandExt;
+    Err(cmd.exec().into())
+}
+
+#[cfg(windows)]
+fn foreground(mut cmd: Command) -> Result<Value> {
+    use windows_sys::Win32::System::Console::{
+        CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler,
+    };
+    // A handler, because a child would inherit the plain "ignore Ctrl+C".
+    unsafe extern "system" fn leave_to_command(event: u32) -> i32 {
+        i32::from(matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT))
+    }
+    unsafe { SetConsoleCtrlHandler(Some(leave_to_command), 1) };
     std::process::exit(cmd.status()?.code().unwrap_or(1))
 }
 

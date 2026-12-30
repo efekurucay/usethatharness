@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, cpSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { Sessions, type Event } from '../client/sessions.ts';
@@ -100,5 +100,27 @@ test('after an update of the app a session of the version before is found, and c
     assert.deepEqual(after.list(), []);
   } finally {
     await end(after);
+  }
+});
+
+const cli = path.join(import.meta.dirname, '..', '..', 'target', 'debug', 'uth.exe');
+test('a project action finishes its own way of stopping after Ctrl+C', { skip: !existsSync(cli) && 'uth is not built' }, async () => {
+  const root = path.join(folder, 'action');
+  mkdirSync(root);
+  const said = path.join(root, 'said');
+  const [file] = script('stopping', `process.once('SIGINT', () => { process.on('SIGINT', () => {}); console.log('STOPPING'); setTimeout(() => { require('fs').writeFileSync(${JSON.stringify(said)}, 'cleaned'); process.exit(7); }, 700); }); setInterval(() => {}, 1000); console.log('READY');`);
+  writeFileSync(path.join(root, 'uth.workspace.json'), JSON.stringify({ serve: { description: 'Serve', argv: [process.execPath, file] } }));
+  let shown = '';
+  const sessions: Sessions = new Sessions('/action', options, (event) => { if (event.type === 'data') { shown += event.text; if (event.mark) setImmediate(() => sessions.drawn(1, event.mark!)); } });
+  try {
+    await sessions.open('serve', { file: cli, args: ['workspace', 'run', 'serve'], cwd: root, env: environment }, 80, 24);
+    sessions.attach(1, 'serve', 80, 24);
+    await until(() => shown.includes('READY'), 'the action');
+    await until(() => { if (!shown.includes('STOPPING')) sessions.type(1, '\x03'); return shown.includes('STOPPING'); }, 'Ctrl+C');
+    await until(() => sessions.list()[0]?.code != null, 'its end');
+    assert.equal(sessions.list()[0]!.code, 7);
+    assert.equal(readFileSync(said, 'utf8'), 'cleaned');
+  } finally {
+    await end(sessions);
   }
 });
