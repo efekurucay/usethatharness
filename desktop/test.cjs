@@ -645,6 +645,9 @@ module.exports.files = async function ({ win, root, js, until, delay, choose }) 
   await until(() => js("!document.querySelector('.tab-button.dirty')"));
   assert(readFileSync(file, 'utf8').endsWith('// local'));
   await click('#tree-tab');
+  await click(row('search.ts'));
+  await opened('search.ts');
+  await editor('d.keep()');
   await click(row('index.ts'));
   await opened('index.ts');
   await replace('before crash');

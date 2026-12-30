@@ -48,6 +48,8 @@ async function run() {
     await until(() => js("document.querySelector('.tab-button.current.dirty')?.dataset.name==='index.ts'"));
     assert.equal(await js("document.querySelector('.focused .cm-content').innerText.trim()"), 'before crash');
     assert.equal(await js("document.querySelector('#files').hidden"), false);
+    assert.equal(await js(`document.querySelectorAll('.tab-button[data-name="search.ts"]').length`), 1);
+    assert.equal(await js(`document.querySelectorAll('.tab-button[data-name="index.ts"]').length`), 1);
     const closed = new Promise((resolve) => win.once('closed', resolve));
     win.close();
     await closed;

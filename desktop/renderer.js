@@ -665,6 +665,7 @@ async function load() {
   api.listen((m) => {
     if (m.type === 'session') rail?.event(m);
     if (m.type === 'detached') rail?.reload();
+    if (m.type === 'show-preview') reveal(true);
     if (m.type === 'navigation') {
       if (m.url && document.activeElement !== $('url')) $('url').value = m.url;
       $('back').disabled = !m.back;

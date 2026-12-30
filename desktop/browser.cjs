@@ -13,7 +13,7 @@ function allowed(value) {
 }
 
 function browser(win, notify, page = false) {
-  let view, rect, profile, origin;
+  let view, rect, profile, origin, local;
   function layout(next) {
     if (!next || ![next.x, next.y, next.width, next.height].every(Number.isFinite)) return;
     rect = next;
@@ -37,6 +37,7 @@ function browser(win, notify, page = false) {
     if (!view) return;
     const old = view;
     view = null;
+    local = undefined;
     win.contentView.removeChildView(old);
     old.webContents.close();
   }
@@ -53,7 +54,7 @@ function browser(win, notify, page = false) {
     }
     view = new WebContentsView({
       webPreferences: {
-        session: profile,
+        session: local?.profile ?? profile,
         zoomFactor: win.webContents.zoomFactor,
         sandbox: true,
         contextIsolation: true,
@@ -73,13 +74,14 @@ function browser(win, notify, page = false) {
       return { action: 'deny' };
     });
     wc.on('will-navigate', (event) => {
+      if (local && new URL(event.url).origin !== local.origin) return event.preventDefault();
       if (page && event.isMainFrame && new URL(event.url).origin !== origin) {
         event.preventDefault();
         outside(event.url);
       } else if (!allowed(event.url)) event.preventDefault();
     });
     wc.on('will-redirect', (event) => {
-      if (event.isMainFrame && (!allowed(event.url) || (page && new URL(event.url).origin !== origin))) event.preventDefault();
+      if (event.isMainFrame && ((local && new URL(event.url).origin !== local.origin) || !allowed(event.url) || (page && new URL(event.url).origin !== origin))) event.preventDefault();
     });
     const update = () => {
       if (view?.webContents !== wc || wc.isDestroyed()) return;
@@ -113,6 +115,7 @@ function browser(win, notify, page = false) {
     if (action === 'close') return close();
     if (action === 'go') {
       if (typeof url !== 'string' || !allowed(url)) throw Error('Enter an HTTPS or local HTTP address.');
+      if (local && new URL(url).origin !== local.origin) close();
       if (page) origin = new URL(url).origin;
       const wc = view?.webContents ?? create();
       wc.loadURL(url).catch(() => {}); // did-fail-load reports top-level errors.
@@ -124,6 +127,18 @@ function browser(win, notify, page = false) {
     if (action === 'forward') wc.navigationHistory.goForward();
     if (action === 'reload') wc.reload();
   }
-  return { layout, act, close };
+  // Only the embedding application can provide a private session. The renderer has no access to it.
+  async function openLocal(url, isolated) {
+    const target = new URL(url);
+    if (!isolated || page || !allowed(url) || target.protocol !== 'https:' || target.hostname !== 'localhost')
+      throw Error('Expected a local HTTPS preview.');
+    if (local?.profile !== isolated || local.origin !== target.origin) close();
+    local = { profile: isolated, origin: target.origin };
+    const wc = view?.webContents ?? create();
+    notify({ type: 'show-preview' });
+    await wc.loadURL(url);
+    return wc;
+  }
+  return { layout, act, close, openLocal };
 }
 module.exports = { browser, allowed };

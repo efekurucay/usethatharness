@@ -42,6 +42,26 @@ export function createFiles(project, fail, layout, current) {
   let context, width = saved.width || 288, changes = false, repos = [], sequence = 0, refreshTimer;
   const run = (op, params, ctx = context) => api.files(op, { cwd: ctx?.cwd, ...params });
   const cancel = (id) => api.files('cancel', { id });
+  const tabKey = (ctx) => JSON.stringify(['files', project, key(ctx), ctx?.cwd]);
+  const visited = new Set();
+  let ready = false;
+  function rememberTabs(ctx) {
+    const names = [...documents].filter(d => tabKey(d.context) === tabKey(ctx)).map(d => d.name);
+    if (names.length) localStorage.setItem(tabKey(ctx), JSON.stringify(names));
+    else localStorage.removeItem(tabKey(ctx));
+  }
+  async function reopen(ctx, drafts = []) {
+    const id = tabKey(ctx);
+    if (visited.has(id)) return;
+    visited.add(id);
+    const names = JSON.parse(localStorage.getItem(id) || '[]');
+    for (const name of names) {
+      if (tabKey(context) !== id || opening) break;
+      if (find(name, ctx) || drafts.some(d => d.name === name && tabKey(d.context) === id)) continue;
+      // The file can have moved or disappeared while the window was closed.
+      await open(name, ctx, true, null, null, null, true).catch(() => {});
+    }
+  }
   function watch(name, folder, ctx, update) {
     const id = ++sequence;
     let timer;
@@ -106,6 +126,7 @@ export function createFiles(project, fail, layout, current) {
     if (opening) cancel(opening);
     opening = null;
     context = next;
+    if (ready) reopen(next ?? null).catch(fail);
     expanded.clear();
     expanded.add('.');
     filter.value = '';
@@ -557,7 +578,7 @@ export function createFiles(project, fail, layout, current) {
   }
 
   let opening;
-  async function open(name, ctx, keep, change, line, recovery) {
+  async function open(name, ctx, keep, change, line, recovery, background = false) {
     ctx ??= null;
     const id = ++sequence;
     if (opening) cancel(opening);
@@ -583,10 +604,14 @@ export function createFiles(project, fail, layout, current) {
     const item = change?.state === 'D'
       ? { file: name, text: '', reason: 'Deleted', size: 0 }
       : await run('read', { name, id }, ctx).catch((error) => {
+          if (background) return null;
           if (!recovery) throw error;
           return { file: name, reason: 'File unavailable · copy recovered text before closing', size: 0 };
         });
-    if (!item) return;
+    if (!item) {
+      if (opening === id) opening = null;
+      return;
+    }
     if (item.text != null) await syntax(name);
     if (opening !== id) return;
     const previous = [...documents].find((one) => one.transient && key(one.context) === key(ctx));
@@ -601,10 +626,12 @@ export function createFiles(project, fail, layout, current) {
         cancel(id);
         d.editor?.destroy();
         documents.delete(d);
+        rememberTabs(ctx);
       },
     };
     d.pane = fileTab(d);
     documents.add(d);
+    if (!background) rememberTabs(ctx);
     d.pane.tab.button.classList.toggle('transient', !keep);
     if (recovery) {
       d.text = recovery.text;
@@ -616,8 +643,10 @@ export function createFiles(project, fail, layout, current) {
       draft(d);
     }
     render(d);
-    focus(d.pane);
-    d.editor?.focus(line);
+    if (!background) {
+      focus(d.pane);
+      d.editor?.focus(line);
+    }
     if (previous) remove(previous.pane);
     if (change?.state !== 'D') d.stop = watch(name, false, ctx, () => check(d));
     opening = null;
@@ -643,7 +672,10 @@ export function createFiles(project, fail, layout, current) {
   async function restore() {
     select(current() ?? active?.context);
     if (saved.open) show(true);
-    for (const recovery of await run('restore')) {
+    const drafts = await run('restore');
+    ready = true;
+    await reopen(context ?? null, drafts);
+    for (const recovery of drafts) {
       const answer = await api.question('Restore unsaved changes to ' + recovery.name + '?', ['Later', 'Discard', 'Restore']);
       if (answer === 1) await api.files('draft', { ...recovery, text: undefined });
       if (answer === 2) await open(recovery.name, recovery.context, true, null, null, recovery).catch(fail);

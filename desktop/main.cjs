@@ -65,7 +65,7 @@ function validAppearance(value) {
     typeof value.cursorBlink === 'boolean';
 }
 
-function createWorkspace(root, initial = {}) {
+function createWorkspace(root, initial = {}, connectPreview) {
   const directory = app.getPath('userData');
   const preferences = join(directory, 'appearance.json');
   function readAppearance() {
@@ -121,6 +121,7 @@ function createWorkspace(root, initial = {}) {
   };
   const pages = new Map();
   const preview = browser(win, notify);
+  connectPreview?.(win, preview.openLocal);
   const invoke = (key, fn) =>
     ipcMain.handle(key, (e, ...args) => {
       if (!trusted(e)) throw Error('Unexpected sender');

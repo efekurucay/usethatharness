@@ -16,6 +16,11 @@ export function fileTab(document) {
   tab.root.append(el);
   const pane = { tab, el, document, name: document.name, context: document.context, title: document.name.split('/').pop() };
   tab.first = tab.last = pane;
+  tab.root.hidden = true;
+  tab.button.dataset.name = document.name;
+  tab.label.textContent = tab.button.title = pane.title;
+  tab.mark.append(icon('file-icon'));
+  arrange();
   tab.button.ondblclick = () => document.keep();
   return pane;
 }
