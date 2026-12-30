@@ -59,8 +59,10 @@ function createWorkspace(root, initial = {}) {
     title: 'UTH Workspace',
     backgroundColor: '#101215',
     ...(process.platform === 'darwin'
-      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 16 } }
-      : {}),
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 14 } }
+      : process.platform === 'win32'
+        ? { titleBarStyle: 'hidden', titleBarOverlay: { color: '#191b1f', symbolColor: '#b4b8bf', height: 44 } }
+        : {}),
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
       sandbox: true,

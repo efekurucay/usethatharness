@@ -192,7 +192,6 @@ function remove(pane) {
   if (next) focus(next);
   else {
     active = term = null;
-    $('size').textContent = '';
     report('Use + to open a terminal');
   }
 }

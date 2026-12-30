@@ -11,7 +11,7 @@
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="renderer.js"></script>
   </head>
-  <body>
+  <body class="closed">
     <svg width="0" height="0" style="position: absolute" aria-hidden="true">
       <symbol id="prompt" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7" /></symbol>
       <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
@@ -39,38 +39,30 @@
         >UTH <span>Workspace</span>
       </header>
       <div class="scroll">
-        <h2>
-          <svg class="icon" viewBox="0 0 24 24">
-            <path d="M2 7V5q0-1 2-1h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM2 10h20" /></svg
-          ><span id="project">Project</span>
-        </h2>
-        <button id="commands" title="Command palette">
+        <h2 id="project">Project</h2>
+        <button id="commands" title="Find a session, a row or a command">
           <svg class="icon" viewBox="0 0 24 24">
             <circle cx="10" cy="10" r="6.5" />
             <path d="m15 15 6 6" /></svg
-          >Commands<kbd></kbd>
+          >Find or run<kbd></kbd>
         </button>
         <div id="attention" aria-live="polite"></div>
         <div id="views"></div>
-        <h3>
-          Sessions<button id="refresh" title="Refresh sessions">
-            <svg class="icon" viewBox="0 0 24 24"><use href="#refresh-icon" /></svg></button
-          ><button id="shell" title="Open shell">
-            <svg class="icon" viewBox="0 0 24 24"><use href="#plus" /></svg>
-          </button>
-        </h3>
+        <div id="panels"></div>
+        <h3 id="sessions-title">Terminals</h3>
         <div id="sessions"></div>
         <div id="layout-checks"></div>
-        <div id="panels"></div>
-        <h3 id="actions-title">Actions</h3>
-        <div id="actions"></div>
+        <details id="other">
+          <summary>All actions</summary>
+          <div id="actions"></div>
+        </details>
+        <!-- Reached through the commands. -->
+        <div hidden>
+          <button id="refresh" title="Refresh sessions"></button>
+          <button id="shell" title="Open shell"></button>
+          <button id="save" title="Save layout for uth workspace desktop --restore"></button>
+        </div>
       </div>
-      <button id="save" title="Save locally for uth workspace desktop --restore">
-        <svg class="icon" viewBox="0 0 24 24">
-          <rect x="3" y="3" width="18" height="18" rx="3" />
-          <path d="M3 9h18M10 9v12" /></svg
-        >Save layout
-      </button>
     </aside>
     <main>
       <header>
@@ -93,12 +85,12 @@
         <button id="dismiss" title="Close pane">
           <svg class="icon" viewBox="0 0 24 24"><use href="#cross" /></svg>
         </button>
-        <button id="toggle" title="Toggle browser" aria-expanded="true">
+        <button id="toggle" title="Toggle browser" aria-expanded="false">
           <svg class="icon" viewBox="0 0 24 24"><use href="#side" /></svg>
         </button>
       </header>
       <div id="terminal"></div>
-      <footer><span id="state" role="status">Starting…</span><span id="size"></span></footer>
+      <footer><span id="state" role="status">Starting…</span></footer>
     </main>
     <div
       id="split"
@@ -109,6 +101,12 @@
       title="Drag to resize · Double-click to reset"
     ></div>
     <section aria-label="Browser">
+      <header>
+        Browser
+        <button type="button" id="close" title="Close browser">
+          <svg class="icon" viewBox="0 0 24 24"><use href="#cross" /></svg>
+        </button>
+      </header>
       <form>
         <button type="button" id="back" title="Back" disabled>
           <svg class="icon" viewBox="0 0 24 24"><use href="#chevron" /></svg>
@@ -132,48 +130,11 @@
             <svg class="icon" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" /></svg>
           </button>
         </div>
-        <button type="button" id="close" title="Close browser">
-          <svg class="icon" viewBox="0 0 24 24"><use href="#cross" /></svg>
-        </button>
       </form>
       <div id="preview">
         <div>
-          <svg class="scene" viewBox="0 0 240 142" aria-hidden="true" fill="none">
-            <g transform="rotate(-9 105 70)">
-              <rect x="45" y="26" width="112" height="78" rx="10" fill="#202539" stroke="#525f88" />
-              <path d="m59 45 6 5-6 5m11 0h9" stroke="#afbcff" stroke-width="2.5" stroke-linecap="round" />
-              <path d="M59 68h25m-25 9h16" stroke="#505c86" stroke-width="3" stroke-linecap="round" />
-            </g>
-            <rect
-              x="86"
-              y="43"
-              width="114"
-              height="78"
-              rx="10"
-              fill="#141721"
-              stroke="#8798ec"
-              stroke-width="1.5"
-            />
-            <path d="M86 62h114" stroke="#424962" />
-            <path
-              d="M98 53h15"
-              stroke="#939fcb"
-              stroke-width="4"
-              stroke-linecap="round"
-              stroke-dasharray=".1 7"
-            />
-            <rect x="99" y="74" width="28" height="34" rx="4" fill="#2a324f" />
-            <path d="M138 77h46m-46 9h32" stroke="#545f86" stroke-width="4" stroke-linecap="round" />
-            <path d="M138 102h19" stroke="#9faeff" stroke-width="8" stroke-linecap="round" />
-            <path d="m176 95 21 10-9 3-4 9Z" fill="#cbd4ff" stroke="#141721" stroke-width="2" />
-          </svg>
-          <strong>Project preview</strong>
-          <p id="hint" role="status">Enter an address above or find a local server in the active terminal.</p>
-          <button id="detect">
-            <svg class="icon" viewBox="0 0 24 24">
-              <circle cx="10" cy="10" r="6.5" />
-              <path d="m15 15 6 6" /></svg
-            >Find local URL
+          <p id="hint" role="status">Enter an address, or take the one the terminal in front shows.</p>
+          <button id="detect">Find local address
           </button>
         </div>
       </div>
@@ -183,7 +144,7 @@
       <input
         id="query"
         aria-label="Search commands"
-        placeholder="Search sessions, actions and commands…"
+        placeholder="Find or run"
         autocomplete="off"
         spellcheck="false"
       />

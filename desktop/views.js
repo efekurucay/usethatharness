@@ -5,13 +5,22 @@ function element(tag, text) {
   if (text != null) node.textContent = text;
   return node;
 }
+function icon(id) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  const use = document.createElementNS(svg.namespaceURI, 'use');
+  use.setAttribute('href', '#' + id);
+  svg.append(use);
+  return svg;
+}
 function badge(node, state = 'unknown', message = '') {
   node.dataset.state = state;
   node.title = message ? state + ' · ' + message : state;
   node.textContent = state;
 }
 
-export function createRail({ api, openPane, start, sessionPanes, focus, fail }) {
+export function createRail({ api, openPane, start, sessionPanes, focus, fail, refresh }) {
   const sessions = new Map();
   let version = 0,
     selected,
@@ -45,6 +54,51 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail }) 
     frame = requestAnimationFrame(draw);
   }
   const rows = new Map();
+  /** Marks a row, which then shows how to start something in it. */
+  function choose(group, card) {
+    const before = group.querySelector('article[aria-current]');
+    if (before) mark(before, false);
+    if (card) mark(card, true);
+  }
+  function mark(card, current) {
+    if (current) card.setAttribute('aria-current', 'true');
+    else card.removeAttribute('aria-current');
+    card.firstElementChild.setAttribute('aria-expanded', String(current));
+  }
+  /** The terminals of a row, below it. Drawn anew only when they change: a click must not lose its button. */
+  function drawTerminals({ row, card, open }, own) {
+    const next = JSON.stringify(own.map((s) => [s.name, s.run, s.state, s.message]));
+    if (open.dataset.shown !== next) {
+      open.dataset.shown = next;
+      open.replaceChildren(
+        ...own.map((s) => {
+          const line = element('div');
+          line.className = 'row';
+          line.dataset.name = s.name;
+          const show = element('button', s.run || s.name);
+          show.title = 'Open ' + s.name;
+          show.onclick = () => visit(s.name);
+          line.append(show);
+          if (s.state !== 'unknown') {
+            const tag = element('small');
+            badge(tag, s.state, s.message);
+            line.append(tag);
+          }
+          const stop = element('button', '×');
+          stop.className = 'stop';
+          stop.title = 'Stop ' + s.name;
+          stop.setAttribute('aria-label', stop.title);
+          stop.onclick = () => api.stop(s.name).then(refresh).catch(fail);
+          line.append(stop);
+          return line;
+        }),
+      );
+    }
+    for (const line of open.children) line.classList.toggle('active', line.dataset.name === selected);
+    const live = new Set(own.map((s) => s.name));
+    const buttons = card.querySelectorAll('.start button');
+    row.actions.forEach((action, i) => (buttons[i].hidden = live.has(action.session)));
+  }
   function draw() {
     frame = 0;
     const attention = $('attention');
@@ -70,12 +124,11 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail }) 
         show.append(element('strong', row.title), element('small', row.needs));
         show.onclick = () => {
           group.open = true;
-          group.querySelector('[aria-current]')?.removeAttribute('aria-current');
-          card.setAttribute('aria-current', 'true');
+          choose(group, card);
           card.scrollIntoView({ block: 'nearest' });
         };
         entry.append(show);
-        const first = card.querySelector('button');
+        const first = card.querySelector('.start button');
         if (first) {
           const run = element('button', first.textContent);
           run.onclick = first.onclick;
@@ -85,6 +138,18 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail }) 
       }
     }
     if (count) attention.prepend(element('h3', 'Needs you (' + count + ')'));
+    const placed = new Set();
+    for (const { name, items } of rows.values()) {
+      for (const item of items) {
+        const own = [...sessions.values()].filter(
+          (s) => s.view === name && s.rowId === item.row.id && terminals.has(s.name),
+        );
+        for (const s of own) placed.add(s.name);
+        drawTerminals(item, own);
+      }
+    }
+    for (const line of $('sessions').children) line.hidden = placed.has(line.dataset.name);
+    $('sessions-title').hidden = !$('sessions').querySelector('.row:not([hidden])');
     for (const line of $('sessions').children) {
       const s = sessions.get(line.dataset.name);
       let tag = line.querySelector('small');
@@ -139,12 +204,19 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail }) 
     const group = element('details');
     const heading = element('summary', view.title);
     const list = element('div');
-    const reload = element('button', 'Refresh');
+    const reload = element('button');
+    reload.append(icon('refresh-icon'));
+    reload.title = 'Refresh ' + view.title;
+    reload.setAttribute('aria-label', reload.title);
     const error = element('p', 'View unavailable. Check the project command.');
     error.hidden = true;
     group.append(heading, list, error, reload);
     if (view.add) {
-      const add = element('button', actions[view.add].description);
+      const add = element('button');
+      add.className = 'add';
+      add.append(icon('plus'));
+      add.title = actions[view.add].description;
+      add.setAttribute('aria-label', add.title);
       add.onclick = () =>
         (terminals.has(view.add) ? openPane(view.add, 'attach') : start(view.add)).catch(fail);
       group.append(add);
@@ -152,6 +224,8 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail }) 
     loaders.set(group, load);
     $('views').append(group);
     const interval = (view.refreshSeconds || 0) * 1000;
+    // One that is kept fresh is there to be looked at.
+    group.open = interval > 0;
     let timer, due, pending = false;
     function resume() {
       if (interval) clearTimeout(timer);
@@ -177,26 +251,32 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail }) 
         const result = await api.view(name);
         if (!group.isConnected) return;
         const items = [];
-        const current = list.querySelector('[aria-current]')?.dataset.id;
+        const current = list.querySelector('article[aria-current]')?.dataset.id;
         const fragment = document.createDocumentFragment();
         for (const row of result.rows) {
           const card = element('article');
           card.dataset.id = row.id;
-          if (row.id === current) card.setAttribute('aria-current', 'true');
+          const show = element('button');
+          show.className = 'title';
+          show.title = [row.title, row.detail].filter(Boolean).join('\n');
           const tag = element('small');
-          const title = element('strong', row.title);
-          title.title = row.id;
-          card.append(title, tag);
-          if (row.detail) card.append(element('p', row.detail));
+          show.append(element('strong', row.title), tag);
+          if (row.detail) show.append(element('span', row.detail));
+          show.onclick = () => choose(group, card.hasAttribute('aria-current') ? null : card);
+          const open = element('div');
+          const begin = element('div');
+          begin.className = 'start';
           for (const action of row.actions) {
             const button = element('button', action.title);
             button.title = [action.run, row.cwd].filter(Boolean).join(' · ');
             button.onclick = () =>
               visit(action.session, { view: name, rowId: row.id, run: action.run, cwd: row.cwd });
-            card.append(button);
+            begin.append(button);
           }
+          card.append(show, open, begin);
+          mark(card, row.id === current);
           fragment.append(card);
-          items.push({ row, tag, card });
+          items.push({ row, tag, card, open });
         }
         if (!items.length) fragment.append(element('p', 'No items'));
         needed = items.some(({ row }) => row.needs);
@@ -242,6 +322,27 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail }) 
   return {
     reload() {
       for (const load of loaders.values()) load();
+    },
+    /** What the commands can find: every row, and what can be done with it. */
+    items() {
+      return [...rows].flatMap(([group, { items }]) =>
+        items.flatMap(({ row, card }) => [
+          {
+            label: row.title,
+            kind: group.firstElementChild.textContent,
+            go() {
+              group.open = true;
+              choose(group, card);
+              card.scrollIntoView({ block: 'nearest' });
+            },
+          },
+          ...[...card.querySelectorAll('.start button')].map((button) => ({
+            label: row.title + ' · ' + button.textContent,
+            kind: 'Open',
+            go: button.onclick,
+          })),
+        ]),
+      );
     },
     get version() {
       return version;

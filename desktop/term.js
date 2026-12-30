@@ -3,7 +3,7 @@ import { FitAddon } from './node_modules/@xterm/addon-fit/lib/addon-fit.mjs';
 import { Unicode11Addon } from './node_modules/@xterm/addon-unicode11/lib/addon-unicode11.mjs';
 import { WebLinksAddon } from './node_modules/@xterm/addon-web-links/lib/addon-web-links.mjs';
 import { WebglAddon } from './node_modules/@xterm/addon-webgl/lib/addon-webgl.mjs';
-import { BACKGROUND, CURSOR, FOREGROUND, LINES, resize } from './host/screen.js';
+import { BACKGROUND, FOREGROUND, LINES, resize } from './host/screen.js';
 export { resize };
 
 /** What a pane draws with. `answered`: what programs ask a terminal is answered elsewhere, once. */
@@ -15,7 +15,7 @@ export function createTerminal({ place, input, link, answered }) {
     ...LINES,
     fontFamily: "'Cascadia Mono', Menlo, Consolas, monospace",
     fontSize: 13,
-    theme: { background: BACKGROUND, foreground: FOREGROUND, cursor: CURSOR },
+    theme: { background: BACKGROUND, foreground: FOREGROUND, cursor: FOREGROUND },
     // The text of such a link can name another address than it opens.
     linkHandler: {
       activate: open,

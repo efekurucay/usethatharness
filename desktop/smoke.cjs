@@ -426,7 +426,8 @@ async function run() {
   console.log('Nested splits, focus, isolation and resize OK');
   assert.equal(readFileSync(join(root, 'app folder', 'runs'), 'utf8'), 'x', 'watch must start only once');
   await until(() => js("!!document.querySelector('#attention article')"));
-  assert(await js("!document.querySelector('#views details').open && document.querySelector('#views details:last-child > p').hidden"));
+  assert(await js("document.querySelector('#views details').open && document.querySelector('#views details:last-child > p').hidden"));
+  await js("document.querySelector('#views details').open = false");
   await js("document.querySelector('#attention article button').click()");
   assert(await js("document.querySelector('#views details').open"));
   await until(() => js("document.querySelector('#views strong')?.textContent === '<b>Item</b>'"));

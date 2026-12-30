@@ -28,7 +28,6 @@ function layout() {
   frame = requestAnimationFrame(() => {
     frame = 0;
     fitVisible();
-    if (term) $('size').textContent = term.cols + ' × ' + term.rows;
     const { x, y, width, height } = $('preview').getBoundingClientRect();
     api.layout({
       x: Math.round(x),
@@ -179,14 +178,7 @@ function row(name, task, live, label = name) {
   line.dataset.name = name;
   line.className = 'row' + (active?.name === name && !active.done ? ' active' : '');
   const button = document.createElement('button');
-  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  icon.setAttribute('class', 'icon');
-  icon.setAttribute('viewBox', '0 0 24 24');
-  const mark = document.createElementNS(icon.namespaceURI, task ? 'path' : 'use');
-  if (task) mark.setAttribute('d', 'M6 4 20 12 6 20Z');
-  else mark.setAttribute('href', '#prompt');
-  icon.append(mark);
-  button.append(icon, label);
+  button.append(label);
   button.title = task ? actionTitle(task) : 'Attach ' + name;
   if (task && live)
     button.title =
@@ -197,6 +189,7 @@ function row(name, task, live, label = name) {
   if (!task && !data.direct) {
     const stop = document.createElement('button');
     stop.title = 'Stop ' + name;
+    stop.className = 'stop';
     stop.textContent = '×';
     stop.onclick = () => api.stop(name).then(refresh).catch(fail);
     line.append(stop);
@@ -270,7 +263,7 @@ function renderActions({ panels, actions, terminals, layouts }) {
   });
   $('panels').replaceChildren(...sections);
   const other = Object.entries(actions).filter(([name]) => !grouped.has(name));
-  $('actions-title').hidden = !other.length;
+  $('other').hidden = !other.length;
   $('actions').replaceChildren(...other.map(([n, t]) => row(n, t, live.has(n))));
 }
 function applyBrand({ app, initial, project }) {
@@ -285,6 +278,7 @@ function applyBrand({ app, initial, project }) {
       logo.src = initial.logo;
     }
     header.replaceChildren(logo, label);
+    $('project').hidden = true;
   }
 }
 let rail, actionSnapshot;
@@ -317,10 +311,13 @@ async function refresh() {
   return data;
 }
 const initialHint = $('hint').textContent;
-function panel(show) {
+function reveal(show) {
   document.body.classList.toggle('closed', !show);
   $('toggle').setAttribute('aria-expanded', String(show));
   layout();
+}
+function panel(show) {
+  reveal(show);
   if (!show) {
     $('hint').textContent = initialHint;
     api.browser('close').catch(fail);
@@ -330,6 +327,7 @@ function panel(show) {
 }
 async function go(value) {
   const url = /^https?:\/\//i.test(value) ? value : 'http://' + value;
+  reveal(true);
   $('url').value = url;
   $('url').blur();
   await api.browser('go', url);
@@ -378,10 +376,11 @@ const query = $('query');
 const results = $('matches');
 $('commands').querySelector('kbd').textContent = mac ? '⇧⌘P' : 'Ctrl Shift P';
 function searchCommands() {
-  const filter = query.value.toLowerCase().trim();
+  const words = query.value.toLowerCase().split(/\s+/);
   results.replaceChildren();
   function add(label, kind, action, title = label) {
-    if (!(kind + ' ' + label).toLowerCase().includes(filter)) return;
+    const text = (kind + ' ' + label).toLowerCase();
+    if (!words.every((word) => text.includes(word))) return;
     const button = document.createElement('button');
     const name = document.createElement('span');
     const type = document.createElement('small');
@@ -402,6 +401,7 @@ function searchCommands() {
     add(target.title, 'Workspace', () => target.click());
   }
   for (const name of data.terminals) add(name, 'Session', () => openPane(name, 'attach').catch(fail));
+  for (const { label, kind, go } of rail?.items() ?? []) add(label, kind, go);
   const live = new Set(data.terminals);
   for (const [name, action] of Object.entries(data.actions)) {
     if (!live.has(name)) add(name, 'Run', () => start(name).catch(fail), actionTitle(action));
@@ -438,7 +438,7 @@ query.onkeydown = (e) => {
 async function load() {
   if (api.view) {
     const module = await import('./views.js');
-    rail = module.createRail({ api, openPane, start, sessionPanes, focus, fail });
+    rail = module.createRail({ api, openPane, start, sessionPanes, focus, fail, refresh });
   }
   // Only the first list reply carries the requested layout and session.
   let starting = true, sessionsChanged = false;
@@ -459,6 +459,7 @@ async function load() {
   });
   await refresh();
   applyBrand(data);
+  $('other').open = !Object.keys(data.views ?? {}).length;
   setup({
     refresh,
     layout,
@@ -481,7 +482,6 @@ async function load() {
     try {
       const opened = [];
       const reserved = new Set([...data.terminals, ...Object.keys(data.actions), ...plan.map((p) => p.name)]);
-      if (saved && !saved.browser && !data.initial.url) panel(false);
       for (const step of plan) {
         let name = saved ? step.name : (step.shell ?? step.action);
         const live = data.terminals.includes(name);
@@ -497,7 +497,10 @@ async function load() {
           pane.el.parentElement.style.setProperty('--ratio', step.ratio + '%');
       }
       if (saved) {
-        if (saved.browser) resize(saved.browser);
+        if (saved.browser) {
+          reveal(true);
+          resize(saved.browser);
+        }
         focus(opened[saved.focus]);
       }
     } finally {
