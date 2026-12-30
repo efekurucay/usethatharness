@@ -1,4 +1,4 @@
-const { app, nativeImage, BrowserWindow, dialog } = require('electron');
+const { app, nativeImage, BrowserWindow, Menu, dialog } = require('electron');
 const { mkdirSync, realpathSync, writeFileSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -36,7 +36,7 @@ const hosted = process.platform === 'win32' && process.env.UTH_DIRECT_PTY !== '1
 if (process.platform !== 'win32') process.env.SHELL = '/bin/sh';
 let approve = false;
 dialog.showMessageBoxSync = () => (approve ? 1 : 0);
-let win, rowSession;
+let win, rowSession, offered, choice;
 async function run() {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = 'http://127.0.0.1:' + server.address().port + '/';
@@ -76,7 +76,7 @@ async function run() {
       $panels: [{ title: 'Build <local>', actions: ['watch', 'check'] }],
       create: {
         description: 'Create',
-        argv: ['node', '-e', "require('fs').writeFileSync('made','');console.log('made ' + process.argv.slice(1))", '--', '{key}', '{parts}', '{type}'],
+        argv: ['node', '-e', "require('fs').writeFileSync('made',String(process.argv.slice(1)))", '--', '{key}', '{parts}', '{type}'],
         inputs: [
           { name: 'key', title: '<b>Key</b>' },
           { name: 'type', title: 'Type', options: ['two  spaces'] },
@@ -84,6 +84,7 @@ async function run() {
         ],
       },
       extra: {
+        row: true,
         description: 'Ungrouped',
         argv: ['node', '-e', 'console.log(process.cwd());setInterval(()=>{},1000)'],
       },
@@ -143,6 +144,14 @@ async function run() {
   await Promise.resolve();
   [win] = BrowserWindow.getAllWindows();
   assert(win, 'Desktop entry point did not open a workspace');
+  // What the person takes from a menu of the system.
+  Menu.buildFromTemplate = (items) => ({
+    popup({ callback }) {
+      offered = items.map(({ label, type }) => label ?? type);
+      items.find(({ label }) => label && label === choice)?.click();
+      callback();
+    },
+  });
   const wc = win.webContents;
 
   if (preset) {
@@ -170,7 +179,9 @@ async function run() {
   const js = (code) => wc.executeJavaScript(code);
   const read = () =>
     js(`import('./renderer.js').then(({term:t})=>{
-    if(!t)return document.querySelector('footer').innerText;
+    const bar=document.querySelector('.tab:not([hidden]) .focused .ended');
+    if(bar)return bar.innerText;
+    if(!t)return document.querySelector('#overview').innerText;
     const b=t.buffer.active;
     return Array.from({length:t.rows},(_,i)=>b.getLine(i+b.length-t.rows)?.translateToString(true)).join('\\n')
   })`);
@@ -185,7 +196,7 @@ async function run() {
   console.log('Window and rail branding PASS');
   if (restoring) {
     await until(() => js("!document.body.inert && document.querySelectorAll('.pane').length===4"));
-    assert.equal(await js("document.querySelector('.tab-button.current').textContent"), 'shell-2');
+    assert.equal(await js("document.querySelector('.tab-button.current').dataset.name"), 'shell-2');
     assert.equal(await js("document.querySelector('.right').style.getPropertyValue('--ratio')"), '54%');
     assert.equal(await js("document.querySelectorAll('.tab[hidden] .right .down .pane').length"), 2);
     assert.equal(readFileSync(join(root, 'app folder', 'runs'), 'utf8'), 'x');
@@ -198,7 +209,7 @@ async function run() {
   }
   if (preset) {
     await until(() =>
-      js("!document.body.inert && document.querySelector('.tab-button.current')?.textContent==='watch'"),
+      js("!document.body.inert && document.querySelector('.tab-button.current')?.dataset.name==='watch'"),
     );
     assert.equal(await js("document.querySelectorAll('.tab[hidden] .right .down .pane').length"), 2);
     assert.equal(await js("document.querySelectorAll('.pane').length"), 4);
@@ -208,7 +219,7 @@ async function run() {
     await until(() => js("document.getElementById('state').textContent.startsWith('Saved')"));
     console.log('Layout and action startup OK');
   } else if (direct) {
-    await until(() => js("document.querySelector('.tab-button')?.textContent==='shell'"));
+    await until(() => js("!document.getElementById('overview').hidden && document.querySelectorAll('.start button').length===1"));
     await js("document.querySelector('#panels .row[data-name=watch] button').click()");
   }
   await until(async () => (await read()).includes('READY'));
@@ -261,9 +272,8 @@ async function run() {
   await js(`window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyP',metaKey:true,ctrlKey:true,shiftKey:true}));
     {const q=document.getElementById('query');q.value='watch';q.dispatchEvent(new Event('input'))}`);
   await until(() => !win.contentView.children[0].getVisible());
-  assert.equal(await js("document.querySelector('#matches button')?.innerText.includes('Session')"), true);
-  // The session, its check, and what stops it where it outlives the window.
-  assert.equal(await js("document.querySelectorAll('#matches button').length"), direct && !hosted ? 2 : 3);
+  assert.equal(await js("document.querySelector('#matches button')?.innerText.includes('Go to')"), true);
+  assert.equal(await js("document.querySelectorAll('#matches button').length"), 2);
   await js("document.getElementById('query').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))");
   await until(() => win.contentView.children[0].getVisible());
   assert.equal(win.contentView.children[0].webContents, page);
@@ -283,7 +293,7 @@ async function run() {
   await local.webContents.executeJavaScript('window.marker = 1');
   await js("document.getElementById('ask').showModal()");
   await until(() => !local.getVisible());
-  await js("document.getElementById('ask').close();document.querySelector('.tab-button').click()");
+  await js("document.getElementById('ask').close();document.getElementById('home').click()");
   await until(() => !local.getVisible() && win.contentView.children[0].getVisible());
   await js(selectPage);
   await until(() => local.getVisible());
@@ -295,7 +305,7 @@ async function run() {
     picked = true;
     return { canceled: true };
   };
-  await js("document.getElementById('commands').click();document.querySelector('#matches button').click()");
+  await js("document.getElementById('commands').click();{const q=document.getElementById('query');q.value='another project';q.dispatchEvent(new Event('input'))}document.querySelector('#matches button').click()");
   await until(() => picked);
   console.log('Palette selection, project cancellation and preview bounds PASS');
   const width = win.contentView.children[0].getBounds().width;
@@ -373,11 +383,9 @@ async function run() {
   await js("document.getElementById('toggle').click()");
   assert.equal(win.contentView.children.length, 0);
   assert.equal(await js("document.querySelector('#panels summary').textContent"), 'Build <local>');
-  assert.equal(await js("document.querySelectorAll('#actions .row').length"), 2);
-  assert.equal(await js("document.querySelector('#actions .row:last-child').dataset.name"), 'extra');
   assert.equal(await js("document.querySelector('#panels [data-name=watch] .activity').textContent"), 'Open');
   await js("document.querySelector('#panels [data-name=check] .activity').click()");
-  await until(async () => (await read()).includes('Exit 7'));
+  await until(async () => (await read()).includes('Ended with code 7'));
   assert(!(await read()).includes('READY'));
   if (direct) {
     await until(() =>
@@ -386,13 +394,13 @@ async function run() {
     await js("document.querySelector('#panels [data-name=watch] button').click()");
     await until(async () => (await read()).includes('stream-end'));
     await js("document.querySelector('#panels [data-name=check] .activity').click()");
-    assert((await read()).includes('Exit 7'));
+    assert((await read()).includes('Ended with code 7'));
   }
   const click = (id) => js(`document.getElementById('${id}').click()`);
   const count = () => js("document.querySelectorAll('.tab:not([hidden]) .pane').length");
   const send = (word) => js(`import('./panes.js').then(m=>workspace.input(m.active.id,'echo ${word}\\r'))`);
-  await js("document.querySelector('#sessions .row[data-name=watch] button').click()");
-  await until(() => js("document.querySelector('.tab-button.current')?.textContent==='watch'"));
+  await js("document.querySelector('.tab-button[data-name=watch]').click()");
+  await until(() => js("document.querySelector('.tab-button.current')?.dataset.name==='watch'"));
   await delay(100);
   before = await cols();
   const key = (code) =>
@@ -404,13 +412,13 @@ async function run() {
   await until(
     async () =>
       (await count()) === 2 &&
-      (await focused(direct || preset ? 'shell-2' : 'shell')) &&
+      (await focused(preset ? 'shell-2' : 'shell')) &&
       (await cols()) < before,
   );
   await send('RIGHT_OK');
   await until(async () => (await read()).includes('RIGHT_OK'));
   await click('down');
-  await until(async () => (await count()) === 3 && (await focused(direct || preset ? 'shell-3' : 'shell-2')));
+  await until(async () => (await count()) === 3 && (await focused(preset ? 'shell-3' : 'shell-2')));
   await send('BELOW_OK');
   await until(async () => (await read()).includes('BELOW_OK'));
   assert(!(await read()).includes('RIGHT_OK'));
@@ -449,13 +457,9 @@ async function run() {
   await until(async () => (await read()).includes('ack-11'));
   console.log('Nested splits, focus, isolation and resize OK');
   assert.equal(readFileSync(join(root, 'app folder', 'runs'), 'utf8'), 'x', 'watch must start only once');
-  await until(() => js("!!document.querySelector('#attention article')"));
   assert(await js("document.querySelector('#views details').open && document.querySelector('#views details:last-child > p').hidden"));
-  await js("document.querySelector('#views details').open = false");
-  await js("document.querySelector('#attention article button').click()");
-  assert(await js("document.querySelector('#views details').open"));
   await until(() => js("document.querySelector('#views strong')?.textContent === '<b>Item</b>'"));
-  assert.equal(await js("document.querySelectorAll('#views img,#views b').length"), 0);
+  assert.equal(await js("document.querySelectorAll('#views img,#views article b').length"), 0);
   await js("document.querySelector('#views details > button:last-child').click()");
   await js("document.querySelector('#ask form').requestSubmit()");
   assert(await js("document.getElementById('ask').open"), 'an empty answer must not be taken');
@@ -463,40 +467,49 @@ async function run() {
   await js(
     "const key=document.querySelector('#ask label input');key.value='K 1';key.dispatchEvent(new Event('input'));document.querySelector('#ask fieldset input').click();document.querySelector('#ask form').requestSubmit()",
   );
-  await until(async () => (await focused('create')) && (await read()).includes('made K 1,b,two  spaces'));
   if (!direct) {
-    await until(async () => (await read()).includes('Press Enter'));
-    assert.equal(await js("document.querySelector('#views strong').textContent"), '<b>Item</b>');
+    await until(async () => (await focused('create')) && (await read()).includes('Press Enter'));
     await js("import('./panes.js').then(m=>workspace.input(m.active.id,'\\r'))");
   }
   await until(() => js("document.querySelector('#views strong')?.textContent === 'Created'"));
+  assert.equal(readFileSync(join(root, 'made'), 'utf8'), 'K 1,b,two  spaces');
+  await until(() => js("!document.querySelector('.tab-button[data-name=create]')"));
   console.log('Action form PASS');
   rowSession = JSON.parse(call('view', 'items')).rows[0].actions[0].session;
   await require('./test.cjs')({
-    root, js, until, wc,
+    root, js, until, wc, hosted,
+    menu: async (from, label) => {
+      choice = label;
+      offered = undefined;
+      await js(from + ".dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}))");
+      await until(() => offered);
+      return offered;
+    },
     active: async () => (await focused(rowSession)) && (await read()).includes('app folder'),
   });
   const state = (name, state) =>
     wc.send('workspace-event', { type: 'session', name, state, message: '<img src=x>' });
-  state('watch', 'done');
+  const tag = "document.querySelector('#views article small')";
   state(rowSession, 'blocked');
-  await until(() =>
-    js(
-      "document.querySelectorAll('#attention button').length===2 && document.querySelector('#views article small').textContent==='blocked' && document.querySelector('.tab-button.current').dataset.state==='blocked'",
-    ),
-  );
-  await js("document.querySelector('#attention button').click()");
-  await until(
-    async () =>
-      (await focused('watch')) && (await js("document.querySelectorAll('#attention button').length===1")),
-  );
+  await until(() => js(tag + ".textContent==='Needs you' && document.querySelector('.tab-button.current').dataset.state==='blocked'"));
+  assert.equal(await js("document.querySelectorAll('#views img, .tab-button img').length"), 0);
+  await js("document.getElementById('home').click()");
+  await until(() => focused('watch'));
   state('watch', 'done');
+  state(rowSession, 'done');
+  await until(() => js(tag + ".textContent==='Done'"));
+  await js("document.querySelector('#views article .title').click()");
+  await until(() => focused(rowSession));
+  await until(() => js(tag + '.hidden'));
   state(rowSession, 'working');
-  await until(() => js("document.querySelectorAll('#attention button').length===0"));
-  console.log('View rendering, row action, tab state and Needs you PASS');
+  await until(() => js(tag + ".textContent==='Working'"));
+  console.log('View rendering, row action and state PASS');
+  await js("document.getElementById('home').click()");
+  await until(() => focused('watch'));
   const tabCount = await js("document.querySelectorAll('.tab-button').length");
   await js("document.getElementById('new').click(); document.getElementById('new').click()");
   await until(() => js(`document.querySelectorAll('.tab-button').length === ${tabCount + 2} && import('./panes.js').then(m => !!m.active?.id)`));
+  assert.deepEqual(await js("[...document.querySelectorAll('.tab-button:not([hidden])')].slice(-2).map((tab) => tab.textContent)"), ['Shell', 'Shell 2']);
   console.log('Queued shell tabs PASS');
   assert.deepEqual(errors, []);
   const closed = new Promise((resolve) => win.once('closed', resolve));

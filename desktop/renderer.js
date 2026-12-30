@@ -3,27 +3,33 @@ import {
   active,
   finishedPanes,
   snapshot,
-  source,
   focus,
   term,
   fitVisible,
-  arrange,
   enterSpace,
+  overview,
+  spaceOf,
   openPage,
   openPane,
   setup,
 } from './panes.js';
 import { ask } from './ask.js';
+import { createRail, markOf, icon } from './views.js';
 const api = window.workspace;
 const $ = (id) => document.getElementById(id);
 let frame,
   dragging = false,
   desiredWidth,
+  told,
   data;
 export { term };
 function message(text, error = false) {
   $('state').textContent = $('state').title = text;
   $('state').classList.toggle('error', error);
+  document.querySelector('footer').hidden = !text;
+  // What went well says so for a moment. What did not, stays until something else happens.
+  clearTimeout(told);
+  if (text && !error) told = setTimeout(message, 4000, '');
 }
 const fail = (e) => message(e.message || String(e), true);
 function layout() {
@@ -130,50 +136,108 @@ function shellName(reserved) {
   return name;
 }
 const openingShells = new Set();
-function shell(direction) {
+/** Opens a shell where the person is: in the folder of the row in front, or of the project. */
+function shell(direction, context = rail?.about()?.context) {
   const name = shellName(new Set([...data.terminals, ...Object.keys(data.actions), ...openingShells]));
   openingShells.add(name);
-  return openPane(name, 'shell', direction).finally(() => openingShells.delete(name));
+  return openPane(name, 'shell', direction, context).finally(() => openingShells.delete(name));
 }
-/** Opens a terminal: in a row one of its actions, elsewhere a shell. */
+/** What can be started here. In the project: what needs no row, and is not in a panel or the button of a view. */
+function choices() {
+  const at = rail?.about();
+  const live = new Set(data.terminals);
+  const elsewhere = new Set([
+    ...(data.panels ?? []).flatMap(({ actions }) => actions),
+    ...Object.values(data.views ?? {}).map(({ add }) => add),
+  ]);
+  const offers =
+    at?.offers ??
+    Object.entries(data.actions)
+      .filter(([name, { row }]) => !row && !elsewhere.has(name))
+      .map(([name, { description }]) => ({
+        title: description,
+        mark: markOf(name),
+        runs: live.has(name),
+        go: () => (live.has(name) ? openPane(name, 'attach') : start(name)).catch(fail),
+      }));
+  if (at && (at.row.page || !at.row.cwd)) return offers;
+  return [...offers, { title: 'Shell', mark: 'prompt', go: () => shell().catch(fail) }];
+}
 async function add() {
-  const choices = rail?.choices();
-  if (!choices) return shell();
-  const menu = $('menu');
-  menu.replaceChildren(
-    ...choices.map(({ title, go }) => {
-      const button = document.createElement('button');
-      button.textContent = title;
-      button.onclick = () => {
-        menu.hidePopover();
-        go();
-      };
-      return button;
-    }),
-  );
-  if (!choices.length) menu.textContent = 'Everything of this row is open.';
+  const list = choices().filter(({ runs }) => !runs);
+  if (list.length < 2 || !api.menu) return list.at(-1)?.go();
   const { left, bottom } = $('new').getBoundingClientRect();
-  menu.style.left = left + 'px';
-  menu.style.top = bottom + 4 + 'px';
-  menu.showPopover();
-  menu.querySelector('button')?.focus();
+  list[await api.menu(list.map(({ title }) => title), { x: left, y: bottom + 4 })]?.go();
 }
-/** What stands where terminals would, with what can be started there. */
-function showEmpty(key) {
-  const empty = $('empty');
-  const row = rail?.enter(key);
-  empty.querySelector('h1').textContent = row?.title ?? 'No terminal is open';
-  empty.querySelector('p').textContent = row?.detail ?? '';
-  const choices = row?.choices ?? [{ title: 'Open a shell', go: () => shell().catch(fail) }];
-  empty.querySelector('.start').replaceChildren(
-    ...choices.map(({ title, go }) => {
-      const button = document.createElement('button');
-      button.textContent = title;
-      button.onclick = go;
-      return button;
-    }),
-  );
-  enterSpace(key);
+function titleOf({ name, context }, tabs) {
+  if (context?.title) return context.title;
+  if (!/^shell(-\d+)?$/.test(name)) return data.actions[context?.run ?? name]?.description ?? name;
+  // Counted among the tabs beside it.
+  const beside = new Set([...tabs].filter(({ button }) => !button.hidden).map(({ label }) => label.textContent));
+  let title = 'Shell',
+    i = 1;
+  while (beside.has(title)) title = 'Shell ' + ++i;
+  return title;
+}
+let drawn;
+/** What stands where terminals would: what is known, and what can be started there. */
+function drawOverview() {
+  const page = $('overview');
+  if (page.hidden || !data) return;
+  const row = rail?.about()?.row;
+  const list = choices();
+  const { cwd, facts = [], links = [], needs, title = data.app?.title ?? data.project } = row ?? {};
+  const about = row ? [row.id !== title && !row.detail.includes(row.id) && row.id, row.detail].filter(Boolean).join(' · ') : data.root;
+  const next = JSON.stringify([rail?.about()?.context, title, about, needs, facts, links, cwd, list]);
+  if (next === drawn && page.childElementCount) return;
+  drawn = next;
+  const make = (tag, text, className = '') => {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    node.className = className;
+    return node;
+  };
+  const body = make('div');
+  body.append(make('p', about), make('h1', title));
+  if (needs) body.append(make('p', needs, 'needs'));
+  const starts = make('div', null, 'start');
+  for (const { title, mark, runs, go } of list) {
+    const button = make('button', null, runs ? 'runs' : '');
+    button.append(icon(mark), title);
+    if (runs) button.title = 'Running. Shows its tab';
+    button.onclick = go;
+    starts.append(button);
+  }
+  body.append(starts);
+  if (facts.length) {
+    const table = make('dl');
+    for (const { title, text, url, state } of facts) {
+      const value = make('dd', url ? null : text);
+      if (state) value.dataset.state = state;
+      if (url) {
+        const link = make('button', text, 'link');
+        link.title = url;
+        link.onclick = () => api.link(url);
+        value.append(link);
+      }
+      table.append(make('dt', title), value);
+    }
+    body.append(table);
+  }
+  const ways = make('div', null, 'ways');
+  for (const { title, url } of links) {
+    const button = make('button', title, 'link');
+    button.title = url;
+    button.onclick = () => api.link(url);
+    ways.append(button);
+  }
+  if (cwd && api.folder) {
+    const button = make('button', 'Open folder', 'link');
+    button.onclick = () => api.folder(cwd).catch(fail);
+    ways.append(button);
+  }
+  if (ways.childElementCount) body.append(ways);
+  page.replaceChildren(body);
 }
 const checking = new Set();
 function checkButton(name, probe, report) {
@@ -216,6 +280,10 @@ function checkButton(name, probe, report) {
   };
   return button;
 }
+async function check(name) {
+  const { ready, status, reason } = await api.verify(name, false);
+  message([name, status ? 'HTTP ' + status : 'No response', reason.replaceAll('_', ' ')].join(' · '), !ready);
+}
 function actionTitle(task) {
   return [task.description, task.cwd && 'Directory: ' + task.cwd, JSON.stringify(task.argv)]
     .filter(Boolean)
@@ -224,7 +292,7 @@ function actionTitle(task) {
 function row(name, task, live, label = name) {
   const line = document.createElement('div');
   line.dataset.name = name;
-  line.className = 'row' + (active?.name === name && !active.done ? ' active' : '');
+  line.className = 'row';
   const button = document.createElement('button');
   button.append(label);
   button.title = task ? actionTitle(task) : 'Attach ' + name;
@@ -234,14 +302,6 @@ function row(name, task, live, label = name) {
   button.onclick = () => (live ? openPane(name, 'attach') : start(name)).catch(fail);
   line.append(button);
   if (task?.ready) line.append(checkButton(name, task.ready));
-  if (!task && !data.direct) {
-    const stop = document.createElement('button');
-    stop.title = 'Stop ' + name;
-    stop.className = 'stop';
-    stop.textContent = '×';
-    stop.onclick = () => api.stop(name).then(refresh).catch(fail);
-    line.append(stop);
-  }
   return line;
 }
 /** Starts an action, after asking for what it needs. */
@@ -310,9 +370,6 @@ function renderActions({ panels, actions, terminals, layouts }) {
     return group;
   });
   $('panels').replaceChildren(...sections);
-  const other = Object.entries(actions).filter(([name]) => !grouped.has(name));
-  $('other').hidden = !other.length;
-  $('actions').replaceChildren(...other.map(([n, t]) => row(n, t, live.has(n))));
 }
 function applyBrand({ app, initial, project }) {
   document.title = app?.title ?? project + ' · UTH';
@@ -342,9 +399,6 @@ async function refresh() {
   const { project, root, terminals, problem } = data;
   $('project').textContent = project;
   $('project').title = root;
-  const labels = new Map(data.sessions?.map((s) => [s.name, s.rowId]));
-  for (const p of sessionPanes()) if (p.context) labels.set(p.name, p.context.rowId);
-  $('sessions').replaceChildren(...terminals.map((n) => row(n, null, true, labels.get(n))));
   // A session refresh must not replace the button awaiting a readiness result.
   const next = JSON.stringify([data.actions, data.layouts, data.panels, terminals,
     [...finishedPanes()].map(([name, pane]) => [name, pane.id, pane.code])]);
@@ -355,6 +409,7 @@ async function refresh() {
   rail?.update(data, version);
   if (palette.open) searchCommands();
   $('shell').onclick = () => shell().catch(fail);
+  drawOverview();
   if (problem) message(problem, true);
   return data;
 }
@@ -379,7 +434,7 @@ async function go(value) {
   $('url').value = url;
   $('url').blur();
   await api.browser('go', url);
-  message(source());
+  message('');
 }
 $('save').onclick = async () => {
   $('save').disabled = true;
@@ -425,9 +480,10 @@ const results = $('matches');
 $('commands').querySelector('kbd').textContent = mac ? '⇧⌘P' : 'Ctrl Shift P';
 function searchCommands() {
   const words = query.value.toLowerCase().split(/\s+/);
+  const typed = !!query.value.trim();
   results.replaceChildren();
   function add(label, kind, action, title = label) {
-    const text = (kind + ' ' + label).toLowerCase();
+    const text = (kind + ' ' + label + ' ' + title).toLowerCase();
     if (!words.every((word) => text.includes(word))) return;
     const button = document.createElement('button');
     const name = document.createElement('span');
@@ -443,25 +499,28 @@ function searchCommands() {
     };
     results.append(button);
   }
-  add('Open project in new window…', 'Project', () => api.project().catch(fail));
-  for (const id of ['new', 'right', 'down', 'zoom', 'sidebar', 'toggle', 'save', 'refresh']) {
-    const target = $(id);
-    add(target.title, 'Workspace', () => target.click());
-  }
+  // Places first. What can be done waits until it is asked for, but for what is in front.
+  const items = rail?.items() ?? [];
+  for (const { label, kind, go } of items.filter(({ place }) => place)) add(label, kind, go);
   const ofRows = rail?.placed() ?? new Set();
   for (const name of data.terminals)
-    if (!ofRows.has(name)) add(name, 'Session', () => openPane(name, 'attach').catch(fail));
-  if (active && !active.page && !active.done && !data.direct) {
-    const { name } = active;
-    add('Stop ' + active.tab.button.textContent, 'Session', () => api.stop(name).then(refresh).catch(fail));
-  }
-  for (const { label, kind, go } of rail?.items() ?? []) add(label, kind, go);
+    if (!ofRows.has(name)) add(data.actions[name]?.description ?? name, 'Go to', () => openPane(name, 'attach').catch(fail), name);
+  for (const { label, kind, go, title, here, place } of items) if (!place && (here || typed)) add(label, kind, go, title);
+  if (!typed && rail) return mark();
   const live = new Set(data.terminals);
   for (const [name, action] of Object.entries(data.actions)) {
-    if (!live.has(name)) add(name, 'Run', () => start(name).catch(fail), actionTitle(action));
-    if (action.ready)
-      add(name, 'Check', () => document.querySelector('.row[data-name="' + name + '"] .probe')?.click());
+    if (action.row) continue;
+    if (!live.has(name)) add(action.description, 'Start', () => start(name).catch(fail), name + '\n' + actionTitle(action));
+    if (action.ready) add(name, 'Check', () => check(name).catch(fail));
   }
+  for (const id of ['new', ...(term ? ['right', 'down', 'dismiss'] : []), 'sidebar', 'toggle', 'save', 'refresh']) {
+    const target = $(id);
+    add(target.title, 'Window', () => target.click());
+  }
+  add('Open another project…', 'Window', () => api.project().catch(fail));
+  mark();
+}
+function mark() {
   if (!results.firstElementChild) results.textContent = 'No matching commands';
   else results.firstElementChild.classList.add('selected');
 }
@@ -489,10 +548,10 @@ query.onkeydown = (e) => {
   next.classList.add('selected');
   next.scrollIntoView({ block: 'nearest' });
 };
+let remember = () => {};
 async function load() {
   if (api.view) {
-    const module = await import('./views.js');
-    rail = module.createRail({ api, arrange, enterSpace, openPage, openPane, start, sessionPanes, focus, fail, showEmpty });
+    rail = createRail({ api, enterSpace, openPage, openPane, shell, start, sessionPanes, focus, fail, changed: drawOverview });
   }
   // Only the first list reply carries the requested layout and session.
   let starting = true, sessionsChanged = false;
@@ -513,7 +572,6 @@ async function load() {
   });
   await refresh();
   applyBrand(data);
-  $('other').open = !Object.keys(data.views ?? {}).length;
   setup({
     refresh,
     layout,
@@ -523,8 +581,20 @@ async function load() {
     fail,
     shell,
     add,
-    onFocus: (pane) => rail?.focus(pane),
-    onEmpty: (key) => showEmpty(key),
+    titleOf,
+    stateOf: (name) => rail?.stateOf(name) ?? 'unknown',
+    again: ({ name, context, inputs }) =>
+      (/^shell(-\d+)?$/.test(name) ? shell(undefined, context) : openPane(name, 'open', undefined, context, inputs)).catch(fail),
+    onFocus(pane) {
+      rail?.focus(pane);
+      remember(spaceOf(pane));
+    },
+    onOverview(key) {
+      rail?.at(key);
+      remember(key);
+      drawOverview();
+    },
+    onEnd: ({ name }) => !!rail?.added(name),
   });
   if (data.initial.url) await go(data.initial.url).catch(fail);
   const { session, layout: layoutName } = data.initial;
@@ -565,12 +635,25 @@ async function load() {
       term?.focus();
       await refresh();
     }
+  } else if (rail && !session) {
+    // Where the person was, once it is known again. They can have gone somewhere else meanwhile.
+    const last = localStorage.getItem('place:' + data.root) ?? '';
+    let moved = false;
+    remember = () => (moved = true);
+    overview('');
+    moved = false;
+    await rail.read;
+    remember = (key) => localStorage.setItem('place:' + data.root, key);
+    if (!moved) await rail.enter(last).catch(fail);
   } else {
     const name = session || 'shell';
     if (session && !data.terminals.includes(name) && !(data.direct && name === 'shell'))
       throw Error('Session not running: ' + name);
-    await openPane(name, data.terminals.includes(name) ? 'attach' : 'shell');
+    const known = data.sessions?.find((s) => s.name === name && s.rowId);
+    const context = known && { view: known.view, rowId: known.rowId, run: known.run };
+    await openPane(name, data.terminals.includes(name) ? 'attach' : 'shell', undefined, context);
   }
+  if (session || saved || layoutName) remember = (key) => localStorage.setItem('place:' + data.root, key);
   starting = false;
   window.onfocus = () => refresh().catch(fail);
   if (sessionsChanged) await refresh();

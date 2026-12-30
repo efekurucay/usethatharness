@@ -227,15 +227,19 @@ The command has five seconds to print one JSON object up to 256 KiB. The rendere
 { "rows": [{
   "id": "TV-1", "title": "Improve search", "detail": "3 repositories, 2 changed",
   "state": "working", "cwd": ".worktrees/TV-1", "needs": "Review the search results",
-  "actions": [{ "title": "Open Claude", "run": "claude" }]
+  "actions": [{ "title": "Open Claude", "run": "claude" }],
+  "facts": [{ "title": "web", "text": "Pull request open", "url": "https://example.org/pull/1" }],
+  "links": [{ "title": "Open in tracker", "url": "https://example.org/browse/TV-1" }]
 }] }
 ```
 
 The first read displays **Loading…**. Later refreshes keep the last successful rows visible.
 
-Set an optional `page` to a local HTTP address on `127.0.0.1`, `localhost` or `[::1]` without credentials. Selecting the row opens an isolated tab above the terminals. Select it again to return without reloading, or close it with the pane close button. The side browser remains independent. Page addresses can contain keys. Keep them out of row labels and logs. Layouts save only terminals.
+A row is a place with its own tabs. **Overview** shows its actions, `facts` (up to 32, a `state` colors one) and `links` (up to 8). Addresses must be HTTPS without credentials. Right-click the row for the same actions, a shell in its folder, its links, and actions marked `"menu": true`, which appear only there and in search. Set `"row": true` on a manifest action that means nothing without a row. It is then offered in rows only and refuses to start without `--view` and `--row`. A single row named like its view stands at the bottom beside **Project folder**, which holds the terminals that belong to no row.
 
-Set `needs` to nonblank text up to 256 UTF-8 bytes without control characters. **Needs you** counts these rows alongside terminal alerts. Select the title to reveal the row or use its first action directly. Omit `needs` or remove the row in the next response to clear the entry. When the window becomes visible again, it rechecks untimed views with outstanding requests, even if collapsed. The window keeps no history. Use `refreshSeconds` for discovery on a fresh launch.
+Set an optional `page` to a local HTTP address on `127.0.0.1`, `localhost` or `[::1]` without credentials. Selecting the row opens an isolated tab above the terminals. Select it again to return without reloading, or close its tab. The side browser remains independent. Page addresses can contain keys. Keep them out of row labels and logs. Layouts save only terminals.
+
+Set `needs` to nonblank text up to 256 UTF-8 bytes without control characters. These rows come first in their list and show the text in place of the detail. Omit `needs` in the next response to clear it. When the window becomes visible again, it rechecks untimed views with outstanding requests, even if collapsed. The window keeps no history. Use `refreshSeconds` for discovery on a fresh launch.
 
 Inspect the interval with `uth --json workspace list` and rows with `uth --json workspace view items`. UTH adds a stable `session` name per (view, row ID, action). Launch with `uth workspace run claude --view items --row TV-1` or use `open` for tmux. Launch rechecks the row and named manifest action. A supplied row cwd overrides the action cwd and must resolve inside the project.
 
@@ -253,7 +257,7 @@ Agents can group actions in the desktop sidebar by editing `uth.workspace.json` 
 }
 ```
 
-Validate with `uth --json workspace list`. Each panel needs a nonempty title and at least one existing action. An action belongs to at most one panel. Unassigned actions stay under Actions. Refresh the sidebar to load edits. No host rebuild is needed.
+Validate with `uth --json workspace list`. Each panel needs a nonempty title and at least one existing action. An action belongs to at most one panel. Unassigned actions stay in the Overview of **Project folder**. Refresh the sidebar to load edits. No host rebuild is needed.
 
 Select an idle action to run it, or an open one to view its terminal. Open indicates a session, not service readiness. For direct PTYs, select the exit code to inspect retained output or the action name to rerun it. In tmux, held actions display the exit code inside their terminal. Expanding a panel never starts a process.
 
@@ -347,7 +351,7 @@ $bin = Split-Path (Get-Command uth.exe).Source
 New-Item -ItemType Junction -Path (Join-Path $bin uth-desktop) -Target (Resolve-Path desktop).Path
 ```
 
-Run `uth workspace desktop` from a project. Inspect the command by hovering over a project action. Clicking opens it in a tab or focuses its running pane. Supply additional arguments through the CLI.
+Run `uth workspace desktop` from a project. Inspect the command by hovering over a project action. Clicking opens it in a tab or focuses its running pane. Right-click a tab to split it or close others. Supply additional arguments through the CLI.
 
 | Terminal action | macOS | Windows |
 | --- | --- | --- |
@@ -355,20 +359,20 @@ Run `uth workspace desktop` from a project. Inspect the command by hovering over
 | Toggle sidebar | Cmd B | Ctrl Alt B |
 | Focus address bar from the shell | Cmd L | Ctrl Alt L |
 | Return from address bar to terminal | Esc | Esc |
-| New tab | Cmd T | Ctrl Alt T |
+| New tab | Cmd T | Ctrl Shift T or Ctrl Alt T |
 | Split right / down | Cmd D / Cmd Shift D | Ctrl Alt D / Ctrl Alt Shift D |
 | Previous / next pane | Cmd [ / ] | Ctrl Alt [ / ] |
 | Previous / next tab | Cmd Shift [ / ] | Ctrl Alt Shift [ / ] |
 | Zoom / restore pane | Cmd Shift Enter | Ctrl Alt Shift Enter |
-| Close focused pane | Cmd W | Ctrl Alt W |
+| Close focused pane | Cmd W | Ctrl Shift W or Ctrl Alt W |
 
-Open **Commands** inside the workspace shell and type to filter. Use the arrow keys and Enter to select, or Escape to cancel. Session focuses an existing terminal, Run starts a project action and Check probes readiness. Open project in new window uses the system folder picker and starts the same host in the chosen trusted project without requesting a layout. The original window stays open.
+Open **Search** to go to a row or terminal, and type to find actions and window commands too. Use the arrow keys and Enter to select, or Escape to cancel. Check probes readiness. Open another project uses the system folder picker and starts the same host in the chosen trusted project without requesting a layout. The original window stays open.
 
 The sidebar folds below 1050 pixels until you toggle it manually. Your choice lasts for the window. Double-click the browser divider to reset its width. Closing the browser unloads the page.
 
-Drag an internal divider to resize its pair, or double-click to equalize it. In tmux mode each split attaches to a separate project session. Closing a pane or window in this mode detaches. Use the sidebar stop button to end a session with confirmation. Use `--session` for a single live session or `--restore` for the saved split layout.
+Drag an internal divider to resize its pair, or double-click to equalize it. In tmux mode each split attaches to a separate project session. Closing a pane or tab ends its session, and asks first unless it is a shell at an empty prompt. Closing the window detaches. Use `--session` for a single live session or `--restore` for the saved split layout.
 
-Windows Electron keeps PowerShell and project processes in a separate ConPTY host. Closing the window detaches. Reopen the project to attach again. Stop ends the session after confirmation. The Windows archive bundles Node. A source checkout needs a standalone Node executable on PATH. Keep `host/`, `client/`, `term.js`, `package-lock.json` and runtime dependencies accessible as files for versioned host copies. The CLI's detached commands require tmux.
+Windows Electron keeps PowerShell and project processes in a separate ConPTY host. Closing the window detaches. Reopen the project to attach again. Closing a tab ends its session. A finished one keeps its output with Run again and Close below it. The Windows archive bundles Node. A source checkout needs a standalone Node executable on PATH. Keep `host/`, `client/`, `term.js`, `package-lock.json` and runtime dependencies accessible as files for versioned host copies. The CLI's detached commands require tmux.
 
 Set `UTH_DIRECT_PTY=1` to use window-local terminals on either platform. Closing live terminals in this mode requires confirmation and ends their processes. Project actions use `uth workspace run`. Use executables available on the target OS in the manifest. Run `npm --prefix desktop run test:host` with Node.js 24 on Windows for the host suite.
 

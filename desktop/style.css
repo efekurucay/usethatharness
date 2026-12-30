@@ -94,8 +94,8 @@ button:disabled {
   cursor: default;
 }
 :focus-visible {
-  outline: 2px solid var(--soft);
-  outline-offset: -2px;
+  outline: 1px solid var(--muted);
+  outline-offset: -1px;
 }
 input {
   flex: 1;
@@ -117,12 +117,13 @@ input::placeholder {
   stroke-linejoin: round;
   stroke-width: 1.6;
 }
-#back,
-#toggle svg {
+#back {
   transform: scaleX(-1);
 }
-#down svg {
-  transform: rotate(90deg);
+/* The marks of agents are drawn full. */
+.icon:is(.claude, .codex, .play) {
+  fill: currentColor;
+  stroke: none;
 }
 
 /* The strip on top also moves the window. Its end is left to the buttons of the system. */
@@ -174,10 +175,8 @@ aside header span {
   background: var(--chosen);
   color: var(--text);
 }
-/* Of use only with a terminal in front, or between two. */
-body:not(:has(#terminal:not([hidden]) .tab:not([hidden]) .pane)) :is(#right, #down),
-body:has(#terminal[hidden]) #dismiss,
-body:not(:has(.tab:not([hidden]) .group)) #zoom {
+/* Of use only between two terminals. */
+body:not(:has(#terminal:not([hidden]) .tab:not([hidden]) .group)) #zoom {
   display: none;
 }
 body:has(.tab.zoom:not([hidden])) #zoom {
@@ -185,32 +184,73 @@ body:has(.tab.zoom:not([hidden])) #zoom {
   color: var(--text);
 }
 
-/* The tab in front is one piece with its terminal. */
 #tabs {
   display: flex;
-  align-self: flex-end;
   gap: 2px;
   min-width: 0;
   overflow: auto;
   scrollbar-width: none;
 }
+#place {
+  flex: 1;
+  margin: 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
 .tab-button {
-  display: block;
-  height: 36px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 7px;
+  height: 30px;
   max-width: 220px;
-  padding: 0 14px;
-  border-radius: 7px 7px 0 0;
+  padding: 0 6px 0 10px;
+  border-radius: 7px;
   color: var(--muted);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+#about {
+  padding: 0 11px;
+}
+.tab-button:hover {
+  background: var(--raised);
+  color: var(--text);
 }
 .tab-button.current,
-.tab-button.current:hover:not(:disabled) {
-  background: var(--terminal);
+.tab-button.current:hover {
+  background: var(--chosen);
   color: var(--text);
+}
+.tab-button i {
+  display: flex;
+}
+.tab-button .icon {
+  width: 14px;
+  height: 14px;
+}
+.tab-button .close {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  opacity: 0;
+  color: inherit;
+}
+.tab-button .close .icon {
+  width: 13px;
+  height: 13px;
+}
+.tab-button:is(.current, :hover, :focus-within) .close {
+  opacity: 1;
+}
+.tab-button .close:hover:not(:disabled) {
+  background: #ffffff1c;
 }
 #project,
 .row button:first-child,
 .row span,
-.tab-button,
+.tab-button span,
 #state,
 #matches span {
   white-space: nowrap;
@@ -237,24 +277,25 @@ body:has(.tab.zoom:not([hidden])) #zoom {
 [data-state='error'] {
   --signal: var(--wrong);
 }
-small[data-state],
-.tab-button[data-state] {
-  &::before {
-    content: '';
-    display: inline-block;
-    width: 7px;
-    height: 7px;
-    margin-right: 7px;
-    border-radius: 50%;
-    background: var(--signal);
-  }
+small[data-state]::before,
+.tab-button[data-state]::before {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--signal);
+}
+small[data-state]::before {
+  margin-right: 6px;
 }
 small[data-state] {
   flex: none;
   font-size: 12px;
   color: var(--muted);
 }
-small:is([data-state='blocked'], [data-state='error']) {
+small:is([data-state='blocked'], [data-state='error'], [data-state='done']) {
   color: var(--signal);
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -313,6 +354,15 @@ summary {
   border-radius: 5px;
   list-style: none;
 }
+summary b {
+  order: 1;
+  margin-left: 8px;
+  color: var(--waits);
+  font-weight: 600;
+}
+details[open] > summary b {
+  display: none;
+}
 summary::after {
   content: '';
   width: 5px;
@@ -340,10 +390,6 @@ summary:hover {
 .row:hover {
   background: var(--raised);
 }
-.row.active {
-  background: var(--chosen);
-  color: var(--text);
-}
 .row button:first-child {
   display: block;
   flex: 1;
@@ -360,22 +406,6 @@ summary:hover {
   flex: 1;
   padding-left: 8px;
 }
-.row small {
-  order: 1;
-}
-.row .stop {
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  opacity: 0;
-}
-.row:hover .stop,
-.stop:focus-visible {
-  opacity: 1;
-}
-.row .stop:hover:not(:disabled) {
-  color: var(--wrong);
-}
 .activity,
 .probe {
   height: 22px;
@@ -391,91 +421,34 @@ output {
   overflow-wrap: anywhere;
 }
 .error,
+.failed,
 .row .failed {
   color: var(--wrong);
 }
 
-/* What waits for the person comes first, and is the one warm thing on the screen. */
-#attention:not(:empty) {
-  margin: 8px 0 4px;
-  padding: 2px 0 6px;
-  border-radius: 8px;
-  background: #2a2419;
-}
-#attention h3 {
-  margin: 0;
-  color: var(--waits);
-}
-#attention button {
-  height: auto;
-  min-height: 30px;
-  padding: 4px 8px;
-  color: var(--text);
-}
-#attention button:hover:not(:disabled) {
-  background: #3a3121;
-}
-#attention > button {
-  width: 100%;
-  justify-content: space-between;
-}
-#attention span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-#attention article {
-  display: flex;
-  align-items: center;
-}
-#attention article button:first-child {
-  display: block;
-  flex: 1;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-#attention article strong {
-  font-weight: 500;
-}
-#attention article small {
-  display: block;
-  font-size: 12px;
-  color: #c9b793;
-}
-#attention article button + button {
-  min-height: 26px;
-  margin-right: 8px;
-  padding: 0 10px;
-  background: var(--waits);
-  color: #241a06;
-  font-weight: 600;
-}
-#attention article button + button:hover:not(:disabled) {
-  background: #f8c673;
-  color: #241a06;
-}
-
 /* Rows of the project. Choosing one shows its terminals or its page. */
-#views details {
+#views details,
+#places details {
   position: relative;
 }
-#views details > button {
+details > button {
   position: absolute;
   top: 0;
   right: 28px;
   width: 28px;
   opacity: 0;
 }
-#views details > button.add {
+details > button.add {
   right: 0;
   opacity: 1;
 }
-#views details > button:only-of-type {
+details > button:only-of-type {
   right: 0;
 }
-#views details:is(:hover, :focus-within) > button {
+details:is(:hover, :focus-within) > button {
   opacity: 1;
 }
-#views details > button:disabled .icon {
+details > button:disabled .icon {
   animation: turns 1s linear infinite;
 }
 @keyframes turns {
@@ -483,18 +456,12 @@ output {
     transform: rotate(360deg);
   }
 }
-#views p {
+aside p {
   margin: 4px 8px;
   color: var(--muted);
   font-size: 12px;
 }
-#views [data-alone] {
-  margin-top: 8px;
-}
-#views [data-alone] > :is(summary, button) {
-  display: none;
-}
-#views article {
+aside article {
   margin-bottom: 1px;
 }
 .title {
@@ -502,9 +469,24 @@ output {
   height: auto;
   display: grid;
   grid-template-columns: 1fr auto;
-  gap: 0 8px;
-  padding: 7px 8px;
+  align-items: center;
+  gap: 1px 10px;
+  padding: 8px 10px;
+  border-radius: 7px;
   text-align: left;
+}
+.title small {
+  justify-self: end;
+}
+.title i {
+  display: flex;
+  justify-self: end;
+  gap: 5px;
+  color: var(--muted);
+}
+.title i .icon {
+  width: 13px;
+  height: 13px;
 }
 .title:hover:not(:disabled) {
   background: var(--raised);
@@ -526,7 +508,7 @@ output {
   color: var(--text);
 }
 .title span {
-  grid-column: 1 / -1;
+  grid-column: 1;
   color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
@@ -534,63 +516,133 @@ output {
   text-overflow: ellipsis;
 }
 
-/* A row without terminals */
-#empty {
-  flex: 1;
-  display: grid;
-  place-content: center;
-  padding: 24px;
+.needs,
+.title .needs {
+  color: var(--waits);
 }
-#empty h1 {
-  max-width: 34ch;
-  margin: 0;
-  font-size: 20px;
+
+/* Places that are always there */
+#places {
+  flex: none;
+  padding: 6px 8px 8px;
+  border-top: 1px solid var(--line);
+}
+#places [data-alone] > :is(summary, button) {
+  display: none;
+}
+#home {
+  width: 100%;
+  height: 34px;
+  justify-content: flex-start;
+  padding: 0 10px;
+  border-radius: 7px;
+}
+#home strong {
+  flex: 1;
+  font-weight: 500;
+  text-align: left;
+}
+#home span {
+  color: var(--muted);
+  font-size: 12px;
+}
+#home:hover:not([aria-current]) {
+  background: var(--raised);
+}
+#home[aria-current] {
+  background: var(--chosen);
+  color: var(--text);
+}
+
+/* What is known of a row, and what can be started in it */
+#overview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: clamp(32px, 11vh, 120px) 40px 40px;
+  user-select: text;
+}
+#overview > div {
+  max-width: 620px;
+  margin: 0 auto;
+}
+#overview h1 {
+  margin: 2px 0 0;
+  font-size: 22px;
+  line-height: 1.25;
   font-weight: 600;
   text-wrap: balance;
 }
-#empty p {
-  max-width: 52ch;
-  margin: 6px 0 20px;
+#overview p {
+  margin: 0;
   color: var(--muted);
+}
+#overview .needs {
+  margin-top: 8px;
+  color: var(--waits);
 }
 .start {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin: 22px 0 34px;
 }
 .start button {
   height: 34px;
-  padding: 0 16px;
+  padding: 0 14px 0 11px;
+  border-radius: 7px;
   background: var(--raised);
   color: var(--text);
 }
-.start button:first-child {
-  background: var(--text);
-  color: var(--terminal);
-  font-weight: 600;
+.start button .icon {
+  width: 15px;
+  height: 15px;
 }
-.start button:first-child:hover:not(:disabled) {
-  background: #fff;
-  color: var(--terminal);
+.start .runs::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--works);
 }
-#menu {
-  position: fixed;
-  inset: auto;
-  min-width: 170px;
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
   margin: 0;
-  padding: 4px;
-  border: 1px solid #383c43;
-  border-radius: 8px;
-  background: var(--raised);
-  color: var(--muted);
-  box-shadow: 0 8px 24px #0008;
+  border-top: 1px solid var(--line);
 }
-#menu button {
-  width: 100%;
-  height: 30px;
-  justify-content: flex-start;
-  padding: 0 10px;
-  color: var(--text);
+dt,
+dd {
+  margin: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+dt {
+  padding-right: 32px;
+  color: var(--muted);
+}
+dd[data-state] {
+  color: var(--signal);
+}
+.link {
+  display: inline;
+  height: auto;
+  padding: 0;
+  color: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: #ffffff30;
+  text-underline-offset: 3px;
+}
+.link:hover:not(:disabled) {
+  background: none;
+  text-decoration-color: currentColor;
+}
+.ways {
+  display: flex;
+  gap: 20px;
+  margin-top: 18px;
+  color: var(--soft);
 }
 
 /* Terminals */
@@ -606,9 +658,24 @@ output {
 }
 footer {
   flex: none;
-  padding: 0 16px 7px;
+  padding: 9px 16px;
+  border-top: 1px solid var(--line);
+  color: var(--soft);
+}
+.ended {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  padding-top: 8px;
   color: var(--muted);
-  font-size: 12px;
+}
+.ended span {
+  margin-right: 8px;
+}
+.ended button {
+  padding: 0 12px;
+  background: var(--raised);
 }
 #state {
   display: block;
@@ -629,10 +696,14 @@ footer {
   overflow: hidden;
 }
 .pane {
+  display: flex;
+  flex-direction: column;
   margin: 12px 8px 8px 16px;
 }
 .pane .xterm {
-  height: 100%;
+  flex: 1;
+  overflow: hidden;
+  min-height: 0;
 }
 .pane .xterm .xterm-viewport {
   overflow: hidden;
@@ -754,6 +825,10 @@ dialog::backdrop {
   margin: 0;
   font-size: 15px;
 }
+#ask p {
+  margin: -8px 0 0;
+  color: var(--soft);
+}
 #ask form > label {
   display: grid;
   gap: 6px;
@@ -815,6 +890,7 @@ dialog::backdrop {
   border-bottom: 1px solid #33373e;
 }
 #matches {
+  scrollbar-color: #4b515b transparent;
   max-height: 55vh;
   overflow: auto;
   padding: 6px;

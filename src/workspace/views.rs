@@ -86,6 +86,30 @@ struct Row {
     cwd: Option<String>,
     #[serde(default)]
     actions: Vec<Button>,
+    /// What is known of it, a line each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    facts: Vec<Fact>,
+    /// Where else it is found.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    links: Vec<Link>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Fact {
+    title: String,
+    text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    state: Option<State>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Link {
+    title: String,
+    url: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -104,8 +128,18 @@ enum State {
 struct Button {
     title: String,
     run: String,
+    /// Kept in the menu of the row.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    menu: bool,
     #[serde(skip_deserializing)]
     session: String,
+}
+
+fn web(value: &str) -> bool {
+    !value.chars().any(char::is_control)
+        && reqwest::Url::parse(value).is_ok_and(|url| {
+            url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
+        })
 }
 
 fn local_page(value: &str) -> bool {
@@ -149,6 +183,20 @@ fn pages_require_literal_loopback_http() {
         "http://localhost\\@outside.test",
     ] {
         assert!(!local_page(value));
+    }
+}
+
+#[test]
+fn links_require_https_without_credentials() {
+    assert!(web("https://example.org/browse/TV-1"));
+    for value in [
+        "http://example.org",
+        "https://user@example.org",
+        "file:///a",
+        "javascript:alert(1)",
+        "TV-1",
+    ] {
+        assert!(!web(value));
     }
 }
 
@@ -199,6 +247,16 @@ pub(super) fn read(dir: &Path, project: &Manifest, name: &str) -> Result<Output>
             row.page.as_deref().is_none_or(local_page),
             "Invalid view row page"
         );
+        ensure!(
+            row.facts.len() <= 32
+                && row.links.len() <= 8
+                && row.facts.iter().filter_map(|f| f.url.as_deref()).all(web)
+                && row
+                    .links
+                    .iter()
+                    .all(|l| !l.title.trim().is_empty() && web(&l.url)),
+            "Invalid view row facts or links"
+        );
         if let Some(text) = &row.needs {
             ensure!(
                 !text.trim().is_empty() && text.len() <= 256 && !text.chars().any(char::is_control),
@@ -238,13 +296,12 @@ pub(super) fn task(
 ) -> Result<(String, Task)> {
     let mut project = super::manifest(dir)?;
     let (Some(view), Some(id)) = (view, row) else {
-        return Ok((
-            name.into(),
-            project
-                .actions
-                .remove(name)
-                .context("Unknown workspace action")?,
-        ));
+        let task = project
+            .actions
+            .remove(name)
+            .context("Unknown workspace action")?;
+        ensure!(!task.row, "{name} runs in a row: add --view and --row");
+        return Ok((name.into(), task));
     };
     let row = read(dir, &project, view)?
         .rows

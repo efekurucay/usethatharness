@@ -1,4 +1,6 @@
 import { createTerminal, resize } from './term.js';
+import { icon, markOf } from './views.js';
+import { sure } from './ask.js';
 const api = window.workspace;
 const $ = (id) => document.getElementById(id);
 const host = $('terminal');
@@ -33,37 +35,45 @@ export const spaceOf = ({ page, tab }) => {
 const tabs = new Set();
 const lastIn = new Map();
 let space = '';
-export function arrange() {
-  if (active) space = spaceOf(active);
+let uses = 0;
+/** Shows the tabs of what is in front, and of nothing else. */
+function arrange() {
   for (const tab of tabs) tab.button.hidden = spaceOf(tab.last) !== space;
+  const page = active?.page;
+  $('tabs').hidden = $('new').hidden = !!page;
+  $('place').hidden = !page;
+  $('place').textContent = page ? active.name : '';
 }
 function leave() {
   if (!active) return;
   active.el.classList.remove('focused');
   active.tab.root.hidden = true;
   active.tab.button.classList.remove('current');
-  document.querySelector('.row.active')?.classList.remove('active');
   active = term = null;
 }
-/** Shows what was used last of these. False when nothing of it is open. */
+/** Shows what was used last of these, or what is known of them. */
 export function enterSpace(key) {
   const last = lastIn.get(key);
   if (last && tabs.has(last.tab)) focus(last);
-  else {
-    leave();
-    space = key;
-    arrange();
-    host.hidden = true;
-    $('empty').hidden = false;
-    report('');
-    layout();
-  }
-  return !!active;
+  else overview(key);
+}
+/** What stands where terminals would: what is known, and what can be started. */
+export function overview(key = space) {
+  leave();
+  space = key;
+  lastIn.delete(key);
+  arrange();
+  host.hidden = true;
+  $('overview').hidden = false;
+  $('about').classList.add('current');
+  report('');
+  layout();
+  onOverview(key);
 }
 const panes = new Map();
 export let active;
 export let term;
-let refresh, layout, direct, hosted, report, onFocus, onEmpty;
+let refresh, layout, direct, hosted, report, titleOf, stateOf, again, onFocus, onOverview, onEnd;
 function element(type, cls) {
   const el = document.createElement(type);
   el.className = cls;
@@ -86,34 +96,82 @@ export function focus(pane, keyboard = true) {
   active = pane;
   term = pane.term;
   host.hidden = false;
-  $('empty').hidden = true;
+  $('overview').hidden = true;
+  $('about').classList.remove('current');
+  space = spaceOf(pane);
   const { tab } = pane;
   tab.last = pane;
+  pane.used = ++uses;
   tab.root.hidden = false;
   tab.button.classList.add('current');
-  tab.button.textContent = tab.button.title = pane.context ? pane.context.title || pane.context.run : pane.name;
+  tab.button.dataset.name = pane.name;
+  tab.label.textContent = tab.button.title = pane.title ??= pane.page ? pane.name : titleOf(pane, tabs);
+  tab.mark.replaceChildren(icon(markOf(pane.context?.run ?? pane.name)));
   arrange();
   lastIn.set(space, pane);
   tab.button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   pane.el.classList.add('focused');
-  for (const row of document.querySelectorAll('.row'))
-    row.classList.toggle('active', row.dataset.name === pane.name && !pane.done);
-  report(pane.page ? '' : pane.done ? 'Exit ' + pane.code : source());
+  report('');
   if (hosted && pane.id) api.look(pane.id);
   layout();
   if (keyboard) term?.focus();
   onFocus(pane);
 }
-export const source = () => (hosted ? 'Goes on without this window' : direct ? 'Ends with this window' : 'tmux');
 function newTab() {
   const root = element('div', 'tab');
-  const button = element('button', 'tab-button');
-  const tab = { root, button };
+  const button = element('div', 'tab-button');
+  const [mark, label, close] = [element('i', ''), element('span', ''), element('button', 'close')];
+  const tab = { root, button, mark, label };
+  button.setAttribute('role', 'tab');
+  button.tabIndex = 0;
+  close.append(icon('cross'));
+  close.title = 'Close';
+  close.setAttribute('aria-label', 'Close tab');
+  button.append(mark, label, close);
   button.onclick = () => focus(tab.last);
+  button.onkeydown = (e) => {
+    if (e.target === button && ['Enter', ' '].includes(e.key)) focus(tab.last);
+  };
+  const end = () => closePanes(inTab(tab)).catch(onError);
+  close.onclick = (e) => {
+    e.stopPropagation();
+    end();
+  };
+  // Pressed with the wheel, as in a browser.
+  button.onauxclick = (e) => {
+    if (e.button === 1) end();
+  };
+  button.oncontextmenu = (e) => {
+    e.preventDefault();
+    tabMenu(tab, end).catch(onError);
+  };
   tabs.add(tab);
   host.append(root);
   $('tabs').append(button);
   return tab;
+}
+const inTab = (tab) => [...panes.values()].filter((pane) => pane.tab === tab);
+async function tabMenu(tab, end) {
+  const pane = tab.last;
+  focus(pane);
+  // It can have ended, or another can be in front, by the time something is chosen.
+  const press = (id) => () => {
+    if (panes.get(pane.id) !== pane) return;
+    focus(pane);
+    $(id).click();
+  };
+  const others = [...tabs].filter((one) => one !== tab && !one.button.hidden);
+  const split = tab.root.querySelector('.group');
+  const entries = [
+    ['Split right', press('right')],
+    ['Split down', press('down')],
+    ...(split ? [[tab.root.classList.contains('zoom') ? 'Show all panes' : 'Show only this pane', press('zoom')]] : []),
+    [],
+    ...(split ? [['Close pane', press('dismiss')]] : []),
+    ['Close tab', end],
+    ...(others.length ? [['Close other tabs', () => closePanes(others.flatMap(inTab)).catch(onError)]] : []),
+  ];
+  entries[await api.menu(entries.map(([label]) => label ?? null))]?.[1]();
 }
 function divide(parent, el, direction) {
   const group = element('div', 'group ' + direction);
@@ -179,6 +237,7 @@ export function snapshot(browser) {
   return { panes: steps, focus: selected ?? 0, browser };
 }
 let pending;
+let onError;
 let turn = Promise.resolve();
 /** One after the other, so that a click while another opens is not lost. */
 export function openPane(...what) {
@@ -189,13 +248,16 @@ export function openPane(...what) {
 async function open(name, mode, direction, context, inputs) {
   const existing = [...panes.values()].find((p) => p.name === name && !p.done);
   if (existing) return focus(existing);
+  // What ended under this name gives way to what starts.
+  const over = [...panes.values()].find((p) => p.name === name);
+  if (over && !direction) remove(over);
   const target = direction && !active?.page && active;
   if (target && (direction === 'right' ? target.el.clientWidth < 320 : target.el.clientHeight < 160)) {
     throw Error('Expand the terminal before splitting.');
   }
   const el = element('div', 'pane');
   const tab = target ? target.tab : newTab();
-  const pane = { name, context, tab, el, queued: [] };
+  const pane = { name, context, inputs, tab, el, queued: [] };
   tab.first ??= pane;
   // The select reply and attached event can arrive in either order.
   const attached = new Promise((resolve) => {
@@ -223,7 +285,7 @@ async function open(name, mode, direction, context, inputs) {
     };
     focus(pane);
     // One that runs knows its row already.
-    await api.select(name, mode, terminal.cols, terminal.rows, mode === 'open' ? context : undefined, inputs);
+    await api.select(name, mode, terminal.cols, terminal.rows, mode === 'attach' ? undefined : context, inputs);
     await attached;
   } catch (e) {
     remove(pane);
@@ -237,6 +299,7 @@ async function open(name, mode, direction, context, inputs) {
 function remove(pane) {
   const { el, tab } = pane;
   const from = spaceOf(pane);
+  const front = active === pane;
   if (pane.page) {
     api.page(pane.page);
     pages.delete(pane.page);
@@ -249,38 +312,101 @@ function remove(pane) {
     tab.button.remove();
     tab.root.remove();
     tabs.delete(tab);
-    if (active === pane) active = term = null;
+    if (front) active = term = null;
   } else {
     const other = parent.firstElementChild === el ? parent.lastElementChild : parent.firstElementChild;
     parent.replaceWith(other);
     next = [...panes.values()].find((p) => other.contains(p.el));
+    if (tab.last === pane) tab.last = next;
   }
-  const open = [...panes.values()];
-  next ??= open.findLast((p) => spaceOf(p) === from);
-  if (!next && (pane.page || !from)) next = open.findLast((p) => !spaceOf(p)) ?? open.at(-1);
+  // What was used before it.
+  next ??= [...panes.values()].filter((p) => spaceOf(p) === from).sort((a, b) => b.used - a.used)[0];
+  if (lastIn.get(from) === pane) {
+    if (next) lastIn.set(from, next);
+    else lastIn.delete(from);
+  }
+  if (!front) return arrange();
   if (next) focus(next);
-  else onEmpty(pane.page ? '' : from);
+  else if (pane.page) enterSpace('');
+  else overview(from);
+}
+const SHELL = /^(shell(-\d+)?|powershell|pwsh|bash|zsh)$/;
+/** A prompt with nothing after it has nothing to lose. What tells its state, as Claude does, has. */
+function rests({ term, name, context }) {
+  if (!SHELL.test(context?.run ?? name) || stateOf(name) !== 'unknown') return false;
+  const b = term.buffer.active;
+  if (b.type !== 'normal') return false;
+  let at = b.baseY + b.cursorY;
+  let line = b.getLine(at)?.translateToString(true) ?? '';
+  while (b.getLine(at)?.isWrapped) line = b.getLine(--at).translateToString() + line;
+  // Not a progress of 50%.
+  return (hosted ? /^PS [^>]*>\s*$/ : /(^|[^\d])[$%#]\s*$/).test(line);
+}
+/** Closing ends what runs. The window itself can be closed and everything goes on. */
+export async function closePanes(list) {
+  if (pending) return;
+  const busy = list.filter((p) => !p.page && !p.done && !rests(p));
+  // Without a host the main process asks for each.
+  if (busy.length && !direct) {
+    const what = busy.length > 1 ? busy.length + ' terminals' : busy[0].title;
+    if (!(await sure('Close ' + what + '?', 'What runs in it is stopped. To keep it running, close the window instead.', 'Close')))
+      return layout();
+  }
+  const gone = [];
+  try {
+    for (const pane of list) {
+      if (!pane.page && panes.get(pane.id) !== pane) continue;
+      // Something was started in it since.
+      if (!direct && !pane.page && !pane.done && !busy.includes(pane) && !rests(pane)) continue;
+      if (!pane.page && !(await api.remove(pane.id))) break;
+      gone.push(pane);
+      if (!pane.page && !direct)
+        await api.stop(pane.name).catch((e) => {
+          if (!pane.done) throw e;
+        });
+    }
+  } finally {
+    // First known to be gone, so that what comes to the front does not offer to go to it.
+    try {
+      await refresh();
+    } finally {
+      for (const pane of gone) if (pane.page || panes.has(pane.id)) remove(pane);
+    }
+  }
 }
 async function closePane() {
-  if (!active || pending) return;
-  const pane = active;
-  if (pane.page) return remove(pane);
-  if (await api.remove(pane.id)) {
+  if (active) await closePanes([active]);
+}
+/** Under what has ended: how, and what can be done now. */
+function ended(pane) {
+  const bar = element('div', 'ended');
+  const said = element('span', pane.code ? 'failed' : '');
+  said.textContent = pane.code ? 'Ended with code ' + pane.code : 'Ended';
+  const [run, close] = [element('button', ''), element('button', '')];
+  run.textContent = 'Run again';
+  run.onclick = () => {
     remove(pane);
-    await refresh();
-  }
+    again(pane);
+  };
+  close.textContent = 'Close';
+  close.onclick = () => closePanes([pane]).catch(onError);
+  bar.append(said, run, close);
+  pane.el.append(bar);
+  layout();
 }
 function cycle(tabs, step) {
-  if (!active || pending) return;
+  if (pending || !(tabs || active)) return;
   const list = tabs ? [...$('tabs').children].filter((button) => !button.hidden) : [...active.tab.root.querySelectorAll('.pane')];
   if (!list.length) return;
-  const index = list.indexOf(tabs ? active.tab.button : active.el);
+  const index = list.indexOf(tabs ? $('tabs').querySelector('.current') : active.el);
   const next = list[(index + step + list.length) % list.length];
   if (tabs) next.click();
   else focus([...panes.values()].find((p) => p.el === next));
 }
 export function setup(options) {
-  ({ refresh, layout, direct, hosted, report, onFocus, onEmpty } = options);
+  ({ refresh, layout, direct, hosted, report, titleOf, stateOf, again, onFocus, onOverview, onEnd } = options);
+  onError = options.fail;
+  $('about').onclick = () => overview();
   const mac = navigator.platform.startsWith('Mac');
   const prefix = mac ? '⌘' : 'Ctrl+Alt+';
   function bind(id, shortcut, action) {
@@ -301,7 +427,8 @@ export function setup(options) {
   window.addEventListener(
     'keydown',
     (e) => {
-      if ($('palette').open || e.target === $('url') || !(mac ? e.metaKey : e.ctrlKey && e.altKey)) return;
+      if ($('palette').open || e.target === $('url') || !(mac ? e.metaKey : e.ctrlKey && (e.altKey || (e.shiftKey && ['KeyT', 'KeyW'].includes(e.code))))) return;
+      if (document.querySelector('dialog[open]')) return;
       // AltGr is told as Ctrl and Alt together: on a Turkish keyboard this is how ~ is typed.
       if (e.getModifierState('AltGraph')) return;
       const key = e.code;
@@ -326,7 +453,7 @@ export function setup(options) {
       for (const text of pending.queued) api.input(m.id, text);
       pending.queued.length = 0;
       pending.connected();
-      focus(pending);
+      if (active === pending) focus(pending);
     }
     const p = panes.get(m.id);
     if (!p) return;
@@ -338,8 +465,12 @@ export function setup(options) {
     if (m.type === 'detached') {
       p.done = true;
       p.code = m.exitCode;
-      if (direct || hosted) p.term.writeln('\r\nExit ' + m.exitCode);
-      if (active === p) report(direct || hosted ? 'Exit ' + m.exitCode : 'Detached');
+      // A shell that was left has nothing more to show, nor has what only adds a row.
+      if (!p.code && (SHELL.test(p.context?.run ?? p.name) || onEnd(p))) {
+        remove(p);
+        // The host keeps what has ended until it is told.
+        if (hosted) api.stop(p.name).catch(() => {});
+      } else ended(p);
       refresh().catch(options.fail);
     }
   });

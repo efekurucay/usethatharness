@@ -1,33 +1,45 @@
 import { spaceOf } from './panes.js';
 const $ = (id) => document.getElementById(id);
 const priority = ['unknown', 'idle', 'working', 'done', 'error', 'blocked'];
-function element(tag, text) {
+const words = { working: 'Working', blocked: 'Needs you', done: 'Done', error: 'Failed' };
+function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text != null) node.textContent = text;
+  if (className) node.className = className;
   return node;
 }
-function icon(id) {
+export function icon(id) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('class', 'icon');
+  svg.setAttribute('class', 'icon ' + id);
   svg.setAttribute('viewBox', '0 0 24 24');
   const use = document.createElementNS(svg.namespaceURI, 'use');
   use.setAttribute('href', '#' + id);
   svg.append(use);
   return svg;
 }
+/** The mark of what runs under this name. */
+export const markOf = (run) =>
+  run.includes('claude') ? 'claude' : run.includes('codex') ? 'codex' : /^(run|dev|start)/.test(run) ? 'play' : 'prompt';
 function badge(node, state = 'unknown', message = '') {
   node.dataset.state = state;
-  node.title = message ? state + ' · ' + message : state;
-  node.textContent = state;
+  node.title = message;
+  node.textContent = words[state] ?? '';
+  node.hidden = !words[state];
 }
+export const keyOf = (view, id) => JSON.stringify([view, id]);
 
-export function createRail({ api, arrange, enterSpace, openPage, openPane, start, sessionPanes, focus, fail, showEmpty }) {
+export function createRail({ api, openPage, openPane, shell, start, sessionPanes, focus, fail, enterSpace, changed }) {
   const sessions = new Map();
+  const rows = new Map();
+  const loaders = new Map();
   let version = 0,
     selected,
     terminals = new Set(),
     config,
-    frame;
+    frame,
+    fresh;
+  /** The row whose terminals or page are in front. Empty for the project itself. */
+  let here = '';
   function record(item, rev, context) {
     if (!item.name || !priority.includes(item.state)) return;
     const prior = sessions.get(item.name);
@@ -44,159 +56,157 @@ export function createRail({ api, arrange, enterSpace, openPage, openPane, start
       seen,
     });
   }
-  async function visit(name, context) {
+  const contextOf = (view, row, action) => ({
+    view,
+    rowId: row.id,
+    run: action?.run ?? 'shell',
+    cwd: row.cwd,
+    title: action?.title,
+  });
+  function visit(name, context) {
     const pane = [...sessionPanes()].find((p) => p.name === name && (!p.done || !context));
     if (pane) return focus(pane);
-    const { view, rowId, run } = sessions.get(name) ?? {};
-    const known = context ?? (view && rowId && run ? { view, rowId, run } : undefined);
-    return terminals.has(name) || !context ? openPane(name, 'attach', undefined, known) : start(name, context);
+    return terminals.has(name) || !context ? openPane(name, 'attach', undefined, context) : start(name, context);
   }
-  const keyOf = (view, row) => JSON.stringify([view, row.id]);
-  const begin = (view, row, action) =>
-    visit(action.session, { view, rowId: row.id, run: action.run, cwd: row.cwd, title: action.title }).catch(fail);
-  /** What can be started in a row: all of its actions that do not run. */
-  const startable = (view, row) =>
-    row.actions
-      .filter((action) => !terminals.has(action.session))
-      .map((action) => ({ title: action.title, go: () => begin(view, row, action) }));
+  const begin = (view, row, action) => visit(action.session, contextOf(view, row, action))?.catch?.(fail);
   function find(key) {
-    for (const { name, items } of rows.values())
-      for (const { row } of items) if (keyOf(name, row) === key) return { name, row };
+    for (const [group, { name, items }] of rows)
+      for (const { row, card } of items) if (keyOf(name, row.id) === key) return { group, name, row, card };
   }
-  /** Shows a row: its page, or its terminals with the one used last in front. */
-  async function enter(view, row) {
-    if (row.page) return openPage(view, row);
-    const open = new Set([...sessionPanes()].filter((p) => !p.done).map((p) => p.name));
-    for (const action of row.actions)
-      if (terminals.has(action.session) && !open.has(action.session)) await begin(view, row, action);
-    const key = keyOf(view, row);
-    if ([...sessionPanes()].some((p) => p.context && keyOf(p.context.view, { id: p.context.rowId }) === key)) enterSpace(key);
-    else showEmpty(key);
-  }
-  function schedule() {
-    if (frame) return;
-    frame = requestAnimationFrame(draw);
-  }
-  const rows = new Map();
-  /** The row whose terminals or page are in front. */
-  let here = '';
+  /** What a row offers. One that runs is shown instead of started again. */
+  const offers = (view, row) =>
+    row.actions
+      .filter((action) => !action.menu)
+      .map((action) => ({
+        title: action.title,
+        mark: markOf(action.run),
+        runs: terminals.has(action.session),
+        go: () => begin(view, row, action),
+      }));
+  /** The state to tell of a row or of the project: the one that matters most. */
+  const waits = (s) => s.state === 'blocked' || (!s.seen && ['done', 'error'].includes(s.state));
+  const shown = (s) => (['done', 'error'].includes(s.state) && s.seen ? 'idle' : s.state);
+  const strongest = (list) =>
+    list.reduce((a, b) => (priority.indexOf(shown(b)) > (a ? priority.indexOf(shown(a)) : 0) ? b : a), undefined);
+  const inRow = (view, row) => {
+    const names = new Set(row.actions.map((action) => action.session));
+    return [...sessions.values()].filter((s) => names.has(s.name) || (s.view === view && s.rowId === row.id));
+  };
+  /** What runs in a row: its actions, and the shells opened beside them. */
+  const running = (view, row) => {
+    const names = new Set(row.actions.map((action) => action.session));
+    const shells = [...sessions.values()].filter((s) => !names.has(s.name) && s.view === view && s.rowId === row.id);
+    return [...row.actions.map(({ session }) => session), ...shells.map(({ name }) => name)]
+      .filter((name) => terminals.has(name))
+      .map((name) => ({ name, action: row.actions.find((action) => action.session === name) }));
+  };
   /** The terminals that a row stands for. */
   function ofRows() {
     const names = new Set();
     for (const { items } of rows.values())
       for (const { row } of items) for (const { session } of row.actions) names.add(session);
+    // One whose row is gone is found in the project.
+    for (const s of sessions.values()) if (s.rowId && find(keyOf(s.view, s.rowId))) names.add(s.name);
     return names;
+  }
+  const ofProject = () => {
+    const placed = ofRows();
+    return [...terminals].filter((name) => !placed.has(name));
+  };
+  /** Shows a row, or the project: its page, or the terminal that waits, or the one used last. */
+  let entered = 0;
+  async function enter(key) {
+    // Another place chosen while terminals open is the one that counts.
+    const mine = ++entered;
+    const at = key ? find(key) : undefined;
+    if (at?.row.page) return openPage(at.name, at.row);
+    const open = new Set([...sessionPanes()].filter((p) => !p.done).map((p) => p.name));
+    if (at) {
+      for (const { name, action } of running(at.name, at.row))
+        if (mine === entered && !open.has(name)) await openPane(name, 'attach', undefined, contextOf(at.name, at.row, action));
+    } else if (!key) for (const name of ofProject()) if (mine === entered && !open.has(name)) await openPane(name, 'attach');
+    if (mine !== entered) return;
+    const waiting = at && inRow(at.name, at.row).find(waits);
+    if (waiting && [...sessionPanes()].some((p) => p.name === waiting.name)) return visit(waiting.name);
+    enterSpace(at ? key : '');
+  }
+  function schedule() {
+    if (!frame) frame = requestAnimationFrame(draw);
   }
   function draw() {
     frame = 0;
-    const attention = $('attention');
-    attention.replaceChildren();
-    const urgent = [...sessions.values()].filter(
-      (s) => s.state === 'blocked' || (!s.seen && ['done', 'error'].includes(s.state)),
-    );
-    let count = urgent.length;
-    for (const s of urgent) {
-      const button = element('button');
-      button.title = s.message || s.name;
-      button.append(element('span', find(JSON.stringify([s.view, s.rowId]))?.row.title || s.rowId || s.name), element('small'));
-      badge(button.lastChild, s.state, s.message);
-      button.onclick = () => visit(s.name).catch(fail);
-      attention.append(button);
-    }
-    for (const [group, { name, items }] of rows) {
-      for (const { row, card } of items) {
-        if (!row.needs) continue;
-        count++;
-        const entry = element('article');
-        const show = element('button');
-        show.append(element('strong', row.title), element('small', row.needs));
-        show.onclick = () => {
-          group.open = true;
-          enter(name, row).catch(fail);
-          card.scrollIntoView({ block: 'nearest' });
-        };
-        entry.append(show);
-        const [first] = row.actions;
-        if (first) {
-          const run = element('button', first.title);
-          run.onclick = () => begin(name, row, first);
-          entry.append(run);
-        }
-        attention.append(entry);
-      }
-    }
-    if (count) attention.prepend(element('h3', 'Needs you (' + count + ')'));
-    const placed = ofRows();
-    for (const line of $('sessions').children) line.hidden = placed.has(line.dataset.name);
-    $('sessions-title').hidden = !$('sessions').querySelector('.row:not([hidden])');
-    for (const line of $('sessions').children) {
-      const s = sessions.get(line.dataset.name);
-      let tag = line.querySelector('small');
-      if (!s || s.state === 'unknown') {
-        tag?.remove();
-        continue;
-      }
-      if (!tag) {
-        tag = element('small');
-        line.append(tag);
-      }
-      badge(tag, s.state, s.message);
-    }
     const tabs = new Map();
     for (const p of sessionPanes()) {
-      const button = p.tab.button;
       const s = sessions.get(p.name);
-      // One found again does not know its row by itself.
-      if (!p.context && s?.rowId && s.run) {
-        p.context = { view: s.view, rowId: s.rowId, run: s.run };
-        if (p.tab.last === p) button.textContent = s.run;
-        arrange();
-      }
-      if (!tabs.has(button) || priority.indexOf(s?.state) > priority.indexOf(tabs.get(button)?.state))
-        tabs.set(button, s);
+      const list = tabs.get(p.tab.button) ?? [];
+      if (s) list.push(s);
+      tabs.set(p.tab.button, list);
     }
-    for (const [button, s] of tabs) {
-      if (s && s.state !== 'unknown') button.dataset.state = s.state;
+    for (const [button, list] of tabs) {
+      const s = strongest(list);
+      if (s && words[shown(s)]) button.dataset.state = shown(s);
       else delete button.dataset.state;
-      button.title = [button.textContent, s?.state, s?.message].filter(Boolean).join(' · ');
+      button.title = [button.textContent, s && words[shown(s)], s?.message].filter(Boolean).join(' · ');
     }
-    const byRow = new Map();
-    for (const s of sessions.values()) {
-      if (!s.view || !s.rowId || s.state === 'unknown') continue;
-      const key = JSON.stringify([s.view, s.rowId]);
-      if (priority.indexOf(s.state) > priority.indexOf(byRow.get(key)?.state)) byRow.set(key, s);
-    }
-    for (const { name, items } of rows.values()) {
-      for (const { row, tag, card } of items) {
-        if (keyOf(name, row) === here) card.setAttribute('aria-current', 'true');
+    for (const [group, { name, items }] of rows) {
+      let count = 0;
+      for (const { row, card, tag, marks } of items) {
+        const current = keyOf(name, row.id) === here;
+        if (current) card.setAttribute('aria-current', 'true');
         else card.removeAttribute('aria-current');
-        card.toggleAttribute('data-open', row.actions.some((action) => terminals.has(action.session)));
-        let state = byRow.get(JSON.stringify([name, row.id]));
-        for (const action of row.actions) {
-          const s = sessions.get(action.session);
-          if (s && s.state !== 'unknown' && priority.indexOf(s.state) > priority.indexOf(state?.state))
-            state = s;
+        const s = strongest(inRow(name, row));
+        const state = s && words[shown(s)] ? shown(s) : row.state;
+        badge(tag, state, s?.message);
+        if (row.needs || state === 'blocked') count++;
+        const live = running(name, row).map(({ action }) => markOf(action?.run ?? 'shell'));
+        card.toggleAttribute('data-open', live.length > 0);
+        const now = live.join();
+        if (marks.dataset.now !== now) {
+          marks.dataset.now = now;
+          marks.replaceChildren(...new Set(live).values().map(icon));
         }
-        badge(tag, state?.state || row.state || 'unknown', state?.message);
-        tag.hidden = tag.dataset.state === 'unknown';
       }
+      const waiting = group.querySelector('summary b');
+      waiting.textContent = count || '';
+      waiting.title = count + ' waiting';
     }
+    const own = ofProject();
+    const home = $('home');
+    if (here) home.removeAttribute('aria-current');
+    else home.setAttribute('aria-current', 'true');
+    home.querySelector('span').textContent = own.length || '';
+    badge(home.querySelector('small'), shown(strongest(own.flatMap((name) => sessions.get(name) ?? [])) ?? {}));
+    changed();
   }
-  const loaders = new Map();
+  async function menuOf(view, row, point) {
+    const entries = [
+      ...offers(view, row).map(({ title, runs, go }) => ({ label: runs ? 'Go to ' + title : title, go })),
+      ...(row.cwd ? [{ label: 'New shell', go: () => shell(undefined, contextOf(view, row)).catch(fail) }] : []),
+      {},
+      ...(row.links ?? []).map(({ title, url }) => ({ label: title, go: () => api.link(url) })),
+      ...(row.cwd ? [{ label: 'Open folder', go: () => api.folder(row.cwd).catch(fail) }] : []),
+      ...(row.page ? [] : [{ label: 'Copy ' + row.id, go: () => api.copy(row.id) }]),
+      {},
+      ...row.actions
+        .filter((action) => action.menu)
+        .map((action) => ({ label: action.title, go: () => begin(view, row, action) })),
+    ];
+    entries[await api.menu(entries.map(({ label }) => label ?? null), point)]?.go();
+  }
   function addView(name, view, actions, needed) {
     const group = element('details');
     const heading = element('summary', view.title);
+    heading.append(element('b'));
     const list = element('div');
     const reload = element('button');
     reload.append(icon('refresh-icon'));
     reload.title = 'Refresh ' + view.title;
     reload.setAttribute('aria-label', reload.title);
-    const error = element('p', 'View unavailable. Check the project command.');
+    const error = element('p', 'Could not be read. Check the project command.');
     error.hidden = true;
     group.append(heading, list, error, reload);
     if (view.add) {
-      const add = element('button');
-      add.className = 'add';
+      const add = element('button', null, 'add');
       add.append(icon('plus'));
       add.title = actions[view.add].description;
       add.setAttribute('aria-label', add.title);
@@ -205,7 +215,16 @@ export function createRail({ api, arrange, enterSpace, openPage, openPane, start
       group.append(add);
     }
     loaders.set(group, load);
-    $('views').append(group);
+    /** A view that is one row of its own name is a place, not a list. It stands below. */
+    function settle(alone) {
+      group.toggleAttribute('data-alone', alone);
+      const parent = $(alone ? 'places' : 'views');
+      if (group.parentElement === parent) return;
+      if (alone) parent.prepend(group);
+      else parent.append(group);
+      localStorage.setItem('alone:' + name, alone ? '1' : '');
+    }
+    settle(!!localStorage.getItem('alone:' + name));
     const interval = (view.refreshSeconds || 0) * 1000;
     // One that is kept fresh is there to be looked at.
     group.open = interval > 0;
@@ -236,27 +255,44 @@ export function createRail({ api, arrange, enterSpace, openPage, openPane, start
         if (!group.isConnected) return;
         const items = [];
         const fragment = document.createDocumentFragment();
-        for (const row of result.rows) {
+        // What waits for the person comes first.
+        for (const row of result.rows.toSorted((a, b) => !!b.needs - !!a.needs)) {
           const card = element('article');
           card.dataset.id = row.id;
-          const show = element('button');
-          show.className = 'title';
-          show.title = [row.title, row.detail].filter(Boolean).join('\n');
+          const show = element('button', null, 'title');
+          show.title = [row.title, row.needs, row.detail].filter(Boolean).join('\n');
           const tag = element('small');
-          show.append(element('strong', row.title), tag);
-          if (row.detail) show.append(element('span', row.detail));
-          show.onclick = () => enter(name, row).catch(fail);
+          const marks = element('i');
+          const about = row.needs ?? row.detail;
+          show.append(element('strong', row.title), tag, element('span', about, row.needs ? 'needs' : ''), marks);
+          show.onclick = () => enter(keyOf(name, row.id)).catch(fail);
+          card.oncontextmenu = (event) => {
+            event.preventDefault();
+            // The key of the menu tells no place of the pointer.
+            const { left, bottom } = show.getBoundingClientRect();
+            const keyboard = event.button !== 2;
+            menuOf(name, row, keyboard ? { x: left + 16, y: bottom } : undefined).catch(fail);
+          };
           card.append(show);
           fragment.append(card);
-          items.push({ row, tag, card });
+          items.push({ row, tag, card, marks });
         }
-        // One row of the same name says it all.
-        group.toggleAttribute('data-alone', items.length === 1 && items[0].row.title === view.title);
-        if (!items.length) fragment.append(element('p', 'No items'));
+        settle(items.length === 1 && items[0].row.title === view.title);
+        if (!items.length) fragment.append(element('p', 'None yet'));
         needed = items.some(({ row }) => row.needs);
         error.hidden = true;
+        const before = rows.get(group);
         list.replaceChildren(fragment);
         rows.set(group, { name, items });
+        // One just made is what comes next.
+        if (fresh?.name === name && fresh.until > Date.now() && before) {
+          const known = new Set(before.items.map(({ row }) => row.id));
+          const made = items.find(({ row }) => !known.has(row.id));
+          if (made) {
+            fresh = undefined;
+            enter(keyOf(name, made.row.id)).catch(fail);
+          }
+        }
         schedule();
       } catch {
         if (!rows.has(group)) list.replaceChildren();
@@ -285,8 +321,9 @@ export function createRail({ api, arrange, enterSpace, openPage, openPane, start
       document.removeEventListener('visibilitychange', resume);
       window.removeEventListener('focus', resume);
     });
-    if (interval || needed) load();
+    if (interval || needed) return load();
   }
+  $('home').onclick = () => enter('').catch(fail);
   window.addEventListener('focus', () => {
     const current = sessions.get(selected);
     if (current) {
@@ -294,44 +331,62 @@ export function createRail({ api, arrange, enterSpace, openPage, openPane, start
       schedule();
     }
   });
+  let first;
   return {
+    enter,
+    /** When every view that is kept fresh has been read once. */
+    get read() {
+      return first;
+    },
     reload() {
       for (const load of loaders.values()) load();
     },
+    /** What a view adds rows with has ended well: go to what it made. */
+    added(run) {
+      const view = Object.entries(JSON.parse(config)).find(([, { add }]) => add === run)?.[0];
+      if (view) fresh = { name: view, until: Date.now() + 15000 };
+      return !!view;
+    },
     /** What the commands can find: every row, and what can be done with it. */
     items() {
-      return [...rows].flatMap(([group, { name, items }]) =>
+      const all = [...rows].flatMap(([group, { name, items }]) =>
         items.flatMap(({ row, card }) => [
           {
-            label: [row.title, row.id !== row.title && row.id].filter(Boolean).join(' · '),
-            kind: group.firstElementChild.textContent,
+            place: true,
+            label: [row.title, row.id !== row.title && !row.page && row.id].filter(Boolean).join(' · '),
+            kind: group.hasAttribute('data-alone') ? 'Open' : group.firstElementChild.firstChild.data,
             go() {
               group.open = true;
-              enter(name, row).catch(fail);
+              enter(keyOf(name, row.id)).catch(fail);
               card.scrollIntoView({ block: 'nearest' });
             },
           },
-          ...startable(name, row).map(({ title, go }) => ({
-            label: [row.id, title].join(' · '),
-            kind: 'Open',
-            go,
+          ...row.actions.map((action) => ({
+            label: action.title + ' · ' + row.title,
+            title: row.id,
+            here: keyOf(name, row.id) === here,
+            kind: terminals.has(action.session) ? 'Go to' : 'Start',
+            go: () => begin(name, row, action),
           })),
         ]),
       );
+      all.push({ place: true, label: 'Project folder', kind: 'Open', go: () => enter('').catch(fail) });
+      return all;
     },
     placed: ofRows,
-    /** What can be started beside the terminals in front, or nothing when they belong to no row. */
-    choices() {
+    stateOf: (name) => sessions.get(name)?.state ?? 'unknown',
+    /** What is known of the row in front. Nothing for the project itself. */
+    about() {
       const at = find(here);
-      return at && !at.row.page ? startable(at.name, at.row) : undefined;
+      return at && { row: at.row, offers: offers(at.name, at.row), context: contextOf(at.name, at.row) };
     },
-    /** Told that a row without terminals is in front. Gives what is known of it. */
-    enter(key) {
+    /** Told what is in front: a pane, or the overview of a row or of the project. */
+    at(key, pane) {
       here = key;
-      selected = undefined;
+      selected = pane?.name;
+      const current = sessions.get(selected);
+      if (current) current.seen = true;
       schedule();
-      const at = find(key);
-      return at && { title: at.row.title, detail: at.row.detail, choices: startable(at.name, at.row) };
     },
     get version() {
       return version;
@@ -341,11 +396,7 @@ export function createRail({ api, arrange, enterSpace, openPage, openPane, start
       schedule();
     },
     focus(pane) {
-      selected = pane.name;
-      here = spaceOf(pane);
-      const current = sessions.get(selected);
-      if (current) current.seen = true;
-      schedule();
+      this.at(spaceOf(pane), pane);
     },
     update(data, rev) {
       terminals = new Set(data.terminals);
@@ -355,15 +406,18 @@ export function createRail({ api, arrange, enterSpace, openPage, openPane, start
       const next = JSON.stringify(data.views || {});
       if (next !== config) {
         config = next;
-        for (const group of $('views').children) group.dispatchEvent(new Event('dispose'));
-        $('views').replaceChildren();
         const needed = new Set();
         for (const { name, items } of rows.values())
           if (items.some(({ row }) => row.needs)) needed.add(name);
+        for (const group of loaders.keys()) {
+          group.dispatchEvent(new Event('dispose'));
+          group.remove();
+        }
         rows.clear();
         loaders.clear();
-        for (const [name, view] of Object.entries(data.views || {}))
-          addView(name, view, data.actions, needed.has(name));
+        first = Promise.all(
+          Object.entries(data.views || {}).map(([name, view]) => addView(name, view, data.actions, needed.has(name))),
+        );
       }
       schedule();
     },

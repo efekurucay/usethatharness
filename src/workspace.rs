@@ -88,6 +88,9 @@ pub enum Action {
         /// Start a named interactive shell without running a project action.
         #[arg(long, conflicts_with = "view")]
         shell: bool,
+        /// Start the shell in this folder of the project.
+        #[arg(long, requires = "shell")]
+        cwd: Option<String>,
         #[arg(default_value = "shell")]
         name: String,
         #[arg(long, requires = "row")]
@@ -121,6 +124,9 @@ struct Task {
     cwd: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ready: Option<readiness::Probe>,
+    /// It means nothing without a row, and is offered in rows only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    row: bool,
 }
 
 fn valid(name: &str) -> bool {
@@ -820,6 +826,7 @@ pub fn handle(action: Action, home: &Path) -> Result<Value> {
             args,
             hold,
             shell,
+            cwd,
             view,
             row,
             inputs,
@@ -833,6 +840,7 @@ pub fn handle(action: Action, home: &Path) -> Result<Value> {
                     args.is_empty() && inputs.is_empty(),
                     "Shell takes no arguments"
                 );
+                tmux.current_dir(directory(dir, cwd.as_deref())?);
             } else {
                 let (target_name, mut task) =
                     views::task(dir, name, view.as_deref(), row.as_deref())?;

@@ -11,7 +11,8 @@ app.whenReady().then(() => {
         submenu: [
           { role: 'minimize' },
           { role: 'togglefullscreen' },
-          { role: 'close', accelerator: 'CmdOrCtrl+Shift+W' },
+          // Elsewhere these keys close a tab, and Alt+F4 the window.
+          { role: 'close', accelerator: process.platform === 'darwin' ? 'Cmd+Shift+W' : 'Alt+F4' },
         ],
       },
     ]),

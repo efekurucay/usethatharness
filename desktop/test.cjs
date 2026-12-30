@@ -24,23 +24,58 @@ function run() {
   }
 }
 
-module.exports = async function checkNeeds({ root, js, until, wc, active }) {
+module.exports = async function checkRows({ root, js, until, wc, active, menu, hosted }) {
   const assert = require('node:assert/strict');
   const reload = "document.querySelector('#views details > button').click()";
   const file = join(root, 'rows.json');
-  await until(() => js("document.querySelector('#attention article small')?.textContent === 'Review <output>'"));
-  assert.equal(await js("document.querySelector('#attention article strong').textContent"), 'Created');
-  assert.equal(await js("document.querySelector('#attention article button + button').textContent"), 'Run');
-  await js("document.querySelector('#attention article button + button').click()");
+  const first = "document.querySelector('#views article .title')";
+  const needs = "document.querySelector('#views article .needs')?.textContent";
+  await until(() => js(needs + " === 'Review <output>'"));
+  await js(first + '.click()');
+  await until(() => js("document.querySelector('#overview h1')?.textContent === 'Created'"));
+  assert.equal(await js("document.querySelector('#overview .needs').textContent"), 'Review <output>');
+  assert.deepEqual(await js("[...document.querySelectorAll('.start button')].map((b) => b.textContent)"), ['Run', 'Shell']);
+  assert.deepEqual(await menu(first), ['Run', 'New shell', 'separator', 'Open folder', 'Copy TV-1']);
+  await menu(first, 'Run');
   await until(active);
   const shown = "[...document.querySelectorAll('.tab-button')].filter((tab) => !tab.hidden).length";
-  assert.equal(await js(shown), 1, 'a row shows only its own terminals');
+  assert.equal(await js(shown), 2, 'a row shows its overview and its own terminals');
   await js("document.querySelector('#views article[data-id=\"1\"] .title').click()");
-  await until(() => js("!document.getElementById('empty').hidden && document.querySelector('#empty h1').textContent === 'Build 1'"));
-  assert.equal(await js(shown), 0);
-  await js("document.querySelector('#views article .title').click()");
+  await until(() => js("!document.getElementById('overview').hidden && document.querySelector('#overview h1').textContent === 'Build 1'"));
+  assert.equal(await js(shown), 1);
+  await js(first + '.click()');
   await until(active);
-  await until(() => js("document.getElementById('empty').hidden && document.querySelector('#views article').hasAttribute('aria-current')"));
+  await until(() => js("document.getElementById('overview').hidden && document.querySelector('#views article').hasAttribute('aria-current')"));
+  if (hosted) {
+    // A shell beside it starts in the folder of the row. Closing one that rests asks nothing, one that works is asked about.
+    await menu(first, 'New shell');
+    const line = "import('./renderer.js').then(({ term: t }) => { const b = t?.buffer.active; return b ? b.getLine(b.baseY + b.cursorY).translateToString(true) : '' })";
+    await until(async () => /app folder> *$/.test(await js(line)));
+    // One that ends out of sight takes nobody back to it.
+    await js("import('./panes.js').then((m) => workspace.input(m.active.id, 'Start-Sleep 1; exit\\r'))");
+    await js("document.getElementById('home').click()");
+    await until(async () => (await js("import('./panes.js').then((m) => [...m.sessionPanes()].filter((p) => p.context).length)")) === 1);
+    assert.equal(await js("[...document.querySelectorAll('.tab-button[data-name]:not([hidden])')].some((tab) => tab.textContent === 'Run')"), false);
+    await js(first + '.click()');
+    await until(active);
+    await menu(first, 'New shell');
+    await until(async () => /app folder> *$/.test(await js(line)));
+    const close = (n) => js(`document.querySelectorAll('.tab-button:not([hidden]) .close')[${n}].click()`);
+    await close(1);
+    await until(async () => (await js(shown)) === 2);
+    assert.equal(await js("document.getElementById('ask').open"), false);
+    await close(0);
+    await until(() => js("document.getElementById('ask').open"));
+    await js("document.querySelector('#ask button').click()");
+    assert.equal(await js(shown), 2);
+    await close(0);
+    await until(() => js("document.getElementById('ask').open"));
+    await js("document.querySelector('#ask form').requestSubmit()");
+    await until(() => js("!document.getElementById('overview').hidden"));
+    assert.equal(await js("workspace.list().then(({ sessions }) => sessions.filter((s) => s.rowId).length)"), 0);
+    await js("document.querySelector('.start button').click()");
+    await until(active);
+  }
   const before = await js(`import('./renderer.js').then(({term}) => {
     term.focus();
     window.inputBefore = document.activeElement;
@@ -49,12 +84,10 @@ module.exports = async function checkNeeds({ root, js, until, wc, active }) {
     return rail.scrollTop;
   })`);
   assert(before > 0);
-  wc.send('workspace-event', { type: 'session', name: 'watch', state: 'blocked' });
-  await until(() => js("document.querySelector('#attention h3')?.textContent === 'Needs you (2)'"));
   writeFileSync(file, 'invalid');
   await js(reload);
   await until(() => js("!!document.querySelector('#views details > p:not([hidden])')"));
-  assert(await js("document.querySelector('#views strong').textContent === 'Created' && !!document.querySelector('#attention article')"));
+  assert(await js("document.querySelector('#views strong').textContent === 'Created' && !!document.querySelector('#views .needs')"));
   const rows = Array.from({ length: 30 }, (_, i) => ({ id: String(i), title: 'Build ' + i }));
   rows.unshift({ id: 'TV-1', title: 'Reviewed' });
   writeFileSync(file, JSON.stringify({ rows }));
@@ -63,7 +96,7 @@ module.exports = async function checkNeeds({ root, js, until, wc, active }) {
   await js(`Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     window.clock = Date.now; Date.now = () => clock() + 31000;
     window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('focus'))`);
-  await until(() => js("document.querySelector('#views strong').textContent === 'Reviewed' && !document.querySelector('#attention article')"));
+  await until(() => js("document.querySelector('#views strong').textContent === 'Reviewed' && !document.querySelector('#views .needs')"));
   await js('Date.now = clock; delete document.hidden');
   assert.equal(reads(), count + 1);
   assert(await js("document.querySelector('#views details').open && document.querySelector('#views details > p').hidden"));
@@ -74,12 +107,13 @@ module.exports = async function checkNeeds({ root, js, until, wc, active }) {
   writeFileSync(more, JSON.stringify({ rows: [{ id: 'other', title: 'More', needs: 'Read' }] }));
   await js("document.querySelector('#views details:last-child summary').click()");
   await until(() => js("document.querySelector('#views details:last-child div').textContent === 'Loading…'"));
-  await until(() => js("document.querySelector('#attention article small')?.textContent === 'Read'"));
-  assert.equal(await js("document.querySelectorAll('#attention article button').length"), 1);
-  await js("document.querySelector('#views details:last-child').open = false");
+  // One row that is named as its view is a place, and stands below.
+  await until(() => js("document.querySelector('#places article .needs')?.textContent === 'Read'"));
+  assert.equal(await js("document.querySelectorAll('#views details').length"), 1);
+  await js("document.querySelector('#places details').open = false");
   writeFileSync(more, JSON.stringify({ rows: [] }));
   await js(`Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     document.dispatchEvent(new Event('visibilitychange')); delete document.hidden`);
-  await until(() => js("document.querySelector('#views details:last-child div').textContent === 'No items' && !document.querySelector('#attention article')"));
-  console.log('Needs you action, failed reload, focus, scroll and recovery PASS');
+  await until(() => js("document.querySelector('#views details:last-child div').textContent === 'None yet' && !document.querySelector('#views .needs')"));
+  console.log('Row menu, closing, failed reload, focus, scroll and recovery PASS');
 };

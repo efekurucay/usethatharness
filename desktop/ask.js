@@ -5,6 +5,30 @@ function element(tag, text) {
   return node;
 }
 
+/** Asks before something is lost. */
+export function sure(title, text, button) {
+  const dialog = $('ask');
+  const form = dialog.querySelector('form');
+  const cancel = element('button', 'Cancel');
+  cancel.type = 'button';
+  cancel.onclick = () => dialog.close();
+  const go = element('button', button);
+  const buttons = element('div');
+  buttons.append(cancel, go);
+  form.replaceChildren(element('h2', title), element('p', text), buttons);
+  return new Promise((resolve) => {
+    let answer = false;
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      answer = true;
+      dialog.close();
+    };
+    dialog.onclose = () => resolve(answer);
+    dialog.showModal();
+    go.focus();
+  });
+}
+
 /** Asks for what an action needs. Gives null when the person changes their mind. */
 export function ask(title, inputs) {
   const dialog = $('ask');

@@ -1,4 +1,4 @@
-const { app, nativeImage, BrowserWindow, ipcMain, dialog, shell: system } = require('electron');
+const { app, clipboard, nativeImage, nativeTheme, BrowserWindow, Menu, ipcMain, dialog, shell: system } = require('electron');
 const { join, basename, dirname, relative, isAbsolute, sep } = require('node:path');
 const { realpathSync, readFileSync, chmodSync, existsSync, statSync } = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -30,11 +30,16 @@ const POWERSHELL = [
   '[Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
 ];
 
+/** The real path of something in the project. Nothing when it leads out of it. */
+function within(root, path) {
+  const file = realpathSync(join(root, path));
+  const local = relative(realpathSync(root), file);
+  if (!isAbsolute(local) && local !== '..' && !local.startsWith('..' + sep)) return file;
+}
 function projectIcon(root, icon) {
   // Recheck the target at use time. Only a decoded, resized image reaches the page.
-  const file = realpathSync(join(root, icon));
-  const local = relative(realpathSync(root), file);
-  if (isAbsolute(local) || local === '..' || local.startsWith('..' + sep)) return;
+  const file = within(root, icon);
+  if (!file) return;
   const stat = statSync(file);
   if (!stat.isFile() || stat.size > 1024 * 1024) return;
   const png = readFileSync(file);
@@ -45,6 +50,8 @@ function projectIcon(root, icon) {
 }
 
 function createWorkspace(root, initial = {}) {
+  // The menus of the system are dark with the window.
+  nativeTheme.themeSource = 'dark';
   const cwd = realpathSync(root);
   const direct = process.env.UTH_DIRECT_PTY === '1';
   // Terminals that go on without the window: on Windows in a host of our own, elsewhere in tmux.
@@ -198,9 +205,11 @@ function createWorkspace(root, initial = {}) {
     const shell = mode === 'shell';
     if (
       context &&
-      (mode !== 'open' || !valid(context.run) || !valid(context.view) || typeof context.rowId !== 'string')
+      (mode === 'attach' || !valid(context.run) || !valid(context.view) || typeof context.rowId !== 'string')
     )
       throw Error('Invalid row action');
+    const folder = shell && typeof context?.cwd === 'string' ? within(cwd, context.cwd) : cwd;
+    if (!folder) throw Error('Invalid folder');
     const action = context ? [context.run, '--view', context.view, '--row=' + context.rowId] : [name];
     for (const [key, value] of Object.entries(inputs ?? {})) {
       if (!valid(key) || typeof value !== 'string') throw Error('Invalid input');
@@ -211,7 +220,7 @@ function createWorkspace(root, initial = {}) {
       if (mode !== 'attach' && !sessions.runs(name)) {
         const { file, args } = program(shell ? 'powershell' : cli);
         const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^ELECTRON_/i.test(key)));
-        await sessions.open(name, { file, args: [...args, ...(shell ? POWERSHELL : ['workspace', 'run', ...action])], cwd, env }, cols, rows, context && { view: context.view, rowId: context.rowId, run: context.run });
+        await sessions.open(name, { file, args: [...args, ...(shell ? POWERSHELL : ['workspace', 'run', ...action])], cwd: folder, env }, cols, rows, context && { view: context.view, rowId: context.rowId, run: context.run });
       }
       if (closing || win.isDestroyed()) return;
       notify({ type: 'attached', name, id });
@@ -219,7 +228,7 @@ function createWorkspace(root, initial = {}) {
       return;
     }
     if (!direct && mode !== 'attach') {
-      const result = await call('open', shell ? '--shell' : '--hold', ...action);
+      const result = await call('open', ...(shell ? ['--shell', ...(context?.cwd ? ['--cwd=' + context.cwd] : []), name] : ['--hold', ...action]));
       if (result.started !== name) throw Error('Session name mismatch');
     }
     if (closing || win.isDestroyed()) return;
@@ -238,7 +247,7 @@ function createWorkspace(root, initial = {}) {
         : ['workspace', 'run', ...action]
       : ['workspace', 'attach', name];
     const term = pty.spawn(executable, args, {
-      cwd,
+      cwd: direct ? folder : cwd,
       cols,
       rows,
       name: 'xterm-256color',
@@ -309,7 +318,7 @@ function createWorkspace(root, initial = {}) {
   });
   invoke('stop', async (name) => {
     if (!valid(name) || direct) throw Error('Invalid session');
-    if (confirmStop(name)) await (hosted ? sessions.stop(name) : call('stop', name));
+    await (hosted ? sessions.stop(name) : call('stop', name));
   });
   listen('input', (id, text) => {
     if (typeof text !== 'string') return;
@@ -332,6 +341,30 @@ function createWorkspace(root, initial = {}) {
   // Of the web only: a terminal shows text from anywhere, and other kinds start programs.
   listen('link', (url) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url) && URL.canParse(url)) void system.openExternal(url);
+  });
+  listen('copy', (text) => {
+    if (typeof text === 'string') clipboard.writeText(text);
+  });
+  invoke('folder', async (path) => {
+    const folder = typeof path === 'string' && within(cwd, path);
+    if (!folder || !statSync(folder).isDirectory()) throw Error('Not a folder of this project');
+    const problem = await system.openPath(folder);
+    if (problem) throw Error(problem);
+  });
+  // Of the system, because a page beside the terminals would cover one of ours. Gives the place of the choice.
+  invoke('menu', (labels, point) => {
+    const items = labels.map((label, place) => ({ label, place })).filter(({ label }, i, all) =>
+      label !== null || (i > 0 && all[i - 1].label !== null && all.slice(i).some((next) => next.label !== null)));
+    return new Promise((resolve) => {
+      Menu.buildFromTemplate(items.map(({ label, place }) =>
+        label === null ? { type: 'separator' } : { label: label.replaceAll('&', '&&'), click: () => resolve(place) },
+      )).popup({
+        window: win,
+        ...(point && { x: Math.round(point.x), y: Math.round(point.y) }),
+        // Told before the choice is.
+        callback: () => setTimeout(() => resolve(-1), 200),
+      });
+    });
   });
   listen('page', (id, url) => {
     if (!url) {
