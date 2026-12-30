@@ -45,7 +45,9 @@ impl View {
                     .first()
                     .is_some_and(|a| !a.trim().is_empty() && !a.starts_with('-'))
                 && self.refresh.is_none_or(|s| s > 0)
-                && self.refresh_seconds.is_none_or(|s| s >= 30 && self.refresh.is_none())
+                && self
+                    .refresh_seconds
+                    .is_none_or(|s| s >= 30 && self.refresh.is_none())
                 && self.add.as_ref().is_none_or(|a| actions.contains_key(a)),
             "Invalid view: {name}"
         );
@@ -66,7 +68,11 @@ struct Row {
     title: String,
     #[serde(default)]
     detail: String,
-    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     needs: Option<String>,
     #[serde(default)]
     state: Option<State>,

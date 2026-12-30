@@ -2582,10 +2582,20 @@ fn workspace_view_refresh_and_needs() {
             "title":"Builds", "refreshSeconds":seconds,
             "argv":[node,"-e","process.stdout.write(require('fs').readFileSync('rows.json'))"]
         });
-        fs::write(&manifest, serde_json::json!({"$views":{"builds":view}}).to_string()).unwrap();
+        fs::write(
+            &manifest,
+            serde_json::json!({"$views":{"builds":view}}).to_string(),
+        )
+        .unwrap();
     };
     let list = ["workspace", "list"];
-    for seconds in [Value::Null, 29.into(), "30".into(), 30.5.into(), (-1).into()] {
+    for seconds in [
+        Value::Null,
+        29.into(),
+        "30".into(),
+        30.5.into(),
+        (-1).into(),
+    ] {
         configure(seconds);
         assert!(!c.cmd().args(list).output().unwrap().status.success());
     }
@@ -2637,15 +2647,7 @@ fn workspace_view_checks_rows_and_rereads_before_launch() {
     assert_eq!(output, c.call(&["workspace", "view", "items"]));
     let run = |name: &str| {
         c.cmd()
-            .args([
-                "workspace",
-                "run",
-                name,
-                "--view",
-                "items",
-                "--row",
-                "TV-1",
-            ])
+            .args(["workspace", "run", name, "--view", "items", "--row", "TV-1"])
             .output()
             .unwrap()
     };
