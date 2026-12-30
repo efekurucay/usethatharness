@@ -10,7 +10,7 @@ use std::{
 };
 use tokio::io::AsyncReadExt;
 
-fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+pub(super) fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
@@ -81,6 +81,20 @@ struct Row {
     title: String,
     #[serde(default)]
     detail: String,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    group: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<Text>,
     #[serde(
         default,
         deserialize_with = "present",
@@ -223,13 +237,13 @@ fn links_require_https_without_credentials() {
     }
 }
 
-async fn query(dir: &Path, view: &View) -> Result<Output> {
+async fn query(dir: &Path, argv: &[String]) -> Result<Vec<u8>> {
     const LIMIT: u64 = 256 * 1024;
-    let mut command = tokio::process::Command::from(super::program(&view.argv[0]));
+    let mut command = tokio::process::Command::from(super::program(&argv[0]));
     #[cfg(windows)]
     command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     let mut child = command
-        .args(&view.argv[1..])
+        .args(&argv[1..])
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -247,23 +261,54 @@ async fn query(dir: &Path, view: &View) -> Result<Output> {
         .await?;
     ensure!(bytes.len() as u64 <= LIMIT, "View exceeds 256 KiB");
     ensure!(child.wait().await?.success(), "View command failed");
-    serde_json::from_slice(&bytes).context("Invalid project view JSON")
+    Ok(bytes)
+}
+
+pub(super) fn confirm(dir: &Path, argv: &[String]) -> Result<serde_json::Value> {
+    use serde_json::Value;
+    let bytes = crate::runtime()?
+        .block_on(async { tokio::time::timeout(Duration::from_secs(60), query(dir, argv)).await })
+        .context("Confirmation timed out")?
+        .map_err(|_| anyhow::anyhow!("Confirmation command failed"))?;
+    // Deserialization errors can quote private command output.
+    let result: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| anyhow::anyhow!("Invalid confirmation JSON"))?;
+    let items = result["items"].as_array().context("Invalid confirmation items")?;
+    let reasons = result["reasons"].as_array().context("Invalid confirmation reasons")?;
+    let nonblank = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+    ensure!(
+        result["ok"].is_boolean()
+            && result.get("text").is_none_or(Value::is_string)
+            && result.as_object().is_some_and(|o| {
+                o.keys().all(|k| matches!(k.as_str(), "ok" | "text" | "items" | "reasons"))
+            })
+            && items.len() <= 32
+            && items.iter().all(|item| {
+                item.as_object().is_some_and(|o| o.len() == 2)
+                    && nonblank(&item["title"])
+                    && item["text"].is_string()
+            })
+            && reasons.len() <= 32
+            && reasons.iter().all(nonblank),
+        "Invalid confirmation"
+    );
+    Ok(result)
 }
 
 pub(super) fn read(dir: &Path, project: &Manifest, name: &str) -> Result<Output> {
     let view = project.views.get(name).context("Unknown project view")?;
-    let mut output = crate::runtime()?
-        .block_on(async { tokio::time::timeout(Duration::from_secs(5), query(dir, view)).await })
+    let bytes = crate::runtime()?
+        .block_on(async { tokio::time::timeout(Duration::from_secs(5), query(dir, &view.argv)).await })
         .context("View timed out")??;
+    let mut output: Output = serde_json::from_slice(&bytes).context("Invalid project view JSON")?;
     let mut ids = BTreeSet::new();
     let mut dirs = BTreeSet::new();
+    let plain = |s: &str, limit| {
+        !s.trim().is_empty() && s.len() <= limit && !s.chars().any(char::is_control)
+    };
     for row in &mut output.rows {
         ensure!(
-            !row.id.trim().is_empty()
-                && row.id.len() <= 128
-                && !row.id.chars().any(char::is_control)
-                && ids.insert(&row.id)
-                && !row.title.trim().is_empty(),
+            plain(&row.id, 128) && ids.insert(&row.id) && !row.title.trim().is_empty(),
             "Invalid or duplicate view row"
         );
         ensure!(
@@ -282,12 +327,20 @@ pub(super) fn read(dir: &Path, project: &Manifest, name: &str) -> Result<Output>
                     .all(|l| !l.title.trim().is_empty() && web(&l.url)),
             "Invalid view row facts or links"
         );
-        if let Some(text) = &row.needs {
-            ensure!(
-                !text.trim().is_empty() && text.len() <= 256 && !text.chars().any(char::is_control),
-                "Invalid view row needs"
-            );
-        }
+        ensure!(
+            row.needs.as_ref().is_none_or(|s| plain(s, 256)),
+            "Invalid view row needs"
+        );
+        ensure!(
+            row.group.as_ref().is_none_or(|s| plain(s, 256))
+                && row.parent.as_ref().is_none_or(|s| plain(s, 128))
+                && row.tags.len() <= 8
+                && row
+                    .tags
+                    .iter()
+                    .all(|t| plain(&t.title, 256) && plain(&t.text, 256)),
+            "Invalid view row group, parent or tags"
+        );
         if let Some(cwd) = &row.cwd
             && dirs.insert(cwd)
         {
@@ -345,10 +398,12 @@ pub(super) fn task(
     if row.cwd.is_some() {
         task.cwd = row.cwd;
     }
-    if task.argv.iter().any(|arg| arg.contains("{row}")) {
-        ensure!(super::inputs::plain(id), "Row ID cannot be an argument");
-        for arg in &mut task.argv {
-            *arg = arg.replace("{row}", id);
+    for argv in std::iter::once(&mut task.argv).chain(&mut task.confirm) {
+        for arg in &mut argv[1..] {
+            if arg.contains("{row}") {
+                ensure!(super::inputs::plain(id), "Row ID cannot be an argument");
+                *arg = arg.replace("{row}", id);
+            }
         }
     }
     Ok((button.session, task))

@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('workspace', {
   remove: (id) => ipc.invoke('remove', id),
   verify: (name, layout) => ipc.invoke('verify', name, layout),
   view: (name) => ipc.invoke('view', name),
+  confirm: (name, context) => ipc.invoke('confirm', name, context),
   save: (plan) => ipc.invoke('save', plan),
   list: () => ipc.invoke('list'),
   select: (name, mode, cols, rows, context, inputs) =>

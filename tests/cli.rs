@@ -2618,6 +2618,43 @@ fn workspace_view_refresh_and_needs() {
     }
     write("x".repeat(256).into());
     assert_eq!(c.call(&view)["rows"][0]["needs"], "x".repeat(256));
+
+    let tag = serde_json::json!({"title":"Status","text":"İ".repeat(128)});
+    let mut row = serde_json::json!({
+        "id":"a", "title":"Build", "group":"x".repeat(256),
+        "parent":"p".repeat(128), "tags":vec![tag.clone(); 8]
+    });
+    let save = |row: &Value| {
+        let data = serde_json::json!({"rows":[row]});
+        fs::write(c.0.join("rows.json"), data.to_string()).unwrap();
+    };
+    save(&row);
+    let result = c.call(&view);
+    for key in ["group", "parent", "tags"] {
+        assert_eq!(result["rows"][0][key], row[key]);
+    }
+    for (key, bad) in [
+        ("group", Value::Null),
+        ("group", " ".into()),
+        ("group", "x".repeat(257).into()),
+        ("parent", 2.into()),
+        ("parent", "p\n".into()),
+        ("parent", "p".repeat(129).into()),
+        ("tags", Value::Null),
+        ("tags", serde_json::json!(vec![tag; 9])),
+        ("tags", serde_json::json!([{"title":" ","text":"a"}])),
+        ("tags", serde_json::json!([{"title":"a","text":"b\t"}])),
+        (
+            "tags",
+            serde_json::json!([{"title":"a","text":"İ".repeat(129)}]),
+        ),
+        ("tags", serde_json::json!([{"title":"a","text":1}])),
+    ] {
+        row[key] = bad;
+        save(&row);
+        assert!(!c.cmd().args(view).output().unwrap().status.success());
+        row[key] = result["rows"][0][key].clone();
+    }
 }
 
 #[test]
@@ -2675,6 +2712,68 @@ fn workspace_view_checks_rows_and_rereads_before_launch() {
     assert!(run("agent").status.success());
     assert!(c.0.join("item one/ran").exists());
     assert!(!c.0.join("ran").exists());
+}
+
+#[test]
+fn workspace_confirm_uses_the_row_and_checks_the_reply_without_running() {
+    use serde_json::json;
+    let c = Case::new("confirm");
+    let node = node_path();
+    let file = c.0.join("uth.workspace.json");
+    let folder = c.0.join("item one");
+    fs::create_dir(&folder).unwrap();
+    let row = json!({"id":"A & B","title":"Item","cwd":"item one","actions":[{"title":"Apply","run":"apply"}]});
+    let mut manifest = json!({
+        "$views":{"items":{"title":"Items","argv":[node,"-e","console.log(process.argv[1])",json!({"rows":[row]}).to_string()]}},
+        "apply":{"description":"Apply","row":true,
+            "argv":[node,"-e","require('fs').writeFileSync('ran',process.argv[1])","{row}"],
+            "confirm":[node,"-e","const fs=require('fs');if(process.argv[1]!=='id=A & B')process.exit(1);process.stdout.write(fs.readFileSync('reply'));if(fs.existsSync('fail')){console.error('private');process.exitCode=1}","id={row}"]}
+    });
+    fs::write(&file, manifest.to_string()).unwrap();
+    let mut args = ["workspace", "confirm", "apply", "--view", "items", "--row", "A & B"];
+    assert!(!c.cmd().args(&args[..3]).output().unwrap().status.success());
+    for reply in [
+        json!({"ok":true,"items":[{"title":"Item","text":"A & B"}],"reasons":[]}),
+        json!({"ok":false,"text":"Blocked","items":[],"reasons":["Wait"]}),
+    ] {
+        fs::write(folder.join("reply"), reply.to_string()).unwrap();
+        assert_eq!(c.call(&args), reply);
+    }
+    let rejected = || {
+        let out = c.cmd().args(args).output().unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("private"));
+    };
+    for reply in [
+        "private".to_owned(),
+        json!({"ok":"private","items":[],"reasons":[]}).to_string(),
+        json!({"ok":true,"text":null,"items":[],"reasons":[]}).to_string(),
+        json!({"ok":true,"items":[{"title":"x","text":1}],"reasons":[]}).to_string(),
+        json!({"ok":true,"items":[],"reasons":[false]}).to_string(),
+        json!({"ok":true,"items":vec![json!({"title":"x","text":"y"});33],"reasons":[]}).to_string(),
+        json!({"ok":true,"items":[],"reasons":vec!["x";33]}).to_string(),
+        json!({"ok":true,"items":[],"reasons":[],"text":"x".repeat(262144)}).to_string(),
+    ] {
+        fs::write(folder.join("reply"), reply).unwrap();
+        rejected();
+    }
+    fs::write(folder.join("reply"), r#"{"ok":true,"text":"private","items":[],"reasons":[]}"#).unwrap();
+    fs::write(folder.join("fail"), "").unwrap();
+    rejected();
+    assert!(!folder.join("ran").exists());
+    args[1] = "run";
+    assert!(c.cmd().args(args).output().unwrap().status.success());
+    assert_eq!(fs::read_to_string(folder.join("ran")).unwrap(), "A & B");
+    for invalid in [json!([]), json!(null), json!(["{row}"]), json!(["-x"])] {
+        manifest["apply"]["confirm"] = invalid;
+        fs::write(&file, manifest.to_string()).unwrap();
+        assert!(!c.cmd().args(["workspace", "list"]).output().unwrap().status.success());
+    }
+    manifest["apply"]["confirm"] = json!([node]);
+    manifest["apply"]["row"] = false.into();
+    manifest["$layouts"] = json!({"dev":[{"place":"tab","action":"apply"}]});
+    fs::write(&file, manifest.to_string()).unwrap();
+    assert!(!c.cmd().args(["workspace", "list"]).output().unwrap().status.success());
 }
 
 #[test]

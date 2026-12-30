@@ -32,6 +32,49 @@ export function sure(title, text, button) {
   });
 }
 
+export function confirmAction(title, check) {
+  const dialog = $('ask');
+  const form = dialog.querySelector('form');
+  const cancel = element('button', 'Cancel');
+  cancel.type = 'button';
+  const buttons = element('div');
+  buttons.append(cancel);
+  const checking = element('p', 'Checking…');
+  form.replaceChildren(element('h2', title), checking, buttons);
+  return new Promise((resolve) => {
+    const end = (answer) => {
+      dialog.close();
+      resolve(answer);
+    };
+    cancel.onclick = () => end(false);
+    form.onsubmit = (event) => event.preventDefault();
+    dialog.onclose = () => dialog.open || resolve(false);
+    dialog.showModal();
+    check()
+      .catch(() => null)
+      .then((result) => {
+        // Another question can occupy the same dialog by the time the check finishes.
+        if (!dialog.open || !checking.isConnected) return;
+        const { ok, text, items, reasons } = result ?? {
+          ok: false, items: [], reasons: ['Could not check this action.'],
+        };
+        checking.remove();
+        if (text) buttons.before(element('p', text));
+        for (const item of items) buttons.before(element('strong', item.title), element('p', item.text));
+        if (!ok) {
+          for (const reason of reasons) buttons.before(element('p', reason));
+          cancel.textContent = 'Close';
+          return;
+        }
+        buttons.append(element('button', title));
+        form.onsubmit = (event) => {
+          event.preventDefault();
+          if (dialog.open) end(true);
+        };
+      });
+  });
+}
+
 /** Asks for what an action needs. Gives null when the person changes their mind. */
 export function ask(title, inputs) {
   const dialog = $('ask');

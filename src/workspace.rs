@@ -23,6 +23,14 @@ pub enum Action {
     List,
     /// Run one trusted project view and validate its rows.
     View { name: String },
+    /// Check what an action would do without running the action.
+    Confirm {
+        name: String,
+        #[arg(long, requires = "row")]
+        view: Option<String>,
+        #[arg(long, requires = "view", allow_hyphen_values = true)]
+        row: Option<String>,
+    },
     /// Pass one JSON object to the activity command of the project.
     Record { entry: String },
     /// Resolve a layout and its commands without launching or probing anything.
@@ -122,6 +130,12 @@ struct Task {
     argv: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     inputs: Vec<inputs::Input>,
+    #[serde(
+        default,
+        deserialize_with = "views::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    confirm: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cwd: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -369,6 +383,14 @@ fn parse_manifest(dir: &Path, bytes: &[u8]) -> Result<Manifest> {
             !task.argv[0].contains("{row}"),
             "A row cannot name the program of {name}"
         );
+        if let Some(argv) = &task.confirm {
+            ensure!(
+                argv.first().is_some_and(|s| {
+                    !s.trim().is_empty() && !s.starts_with('-') && !s.contains("{row}")
+                }),
+                "Invalid confirm command for {name}"
+            );
+        }
         inputs::validate(&task.inputs, &task.argv)
             .with_context(|| format!("Invalid inputs for {name}"))?;
     }
@@ -401,8 +423,8 @@ fn parse_manifest(dir: &Path, bytes: &[u8]) -> Result<Manifest> {
                 (Some(s), None) if valid(s) && !entries.actions.contains_key(s) => s,
                 (None, Some(a)) if entries.actions.contains_key(a) => {
                     ensure!(
-                        entries.actions[a].inputs.is_empty(),
-                        "Layout {layout} cannot prompt for inputs for {a}"
+                        entries.actions[a].inputs.is_empty() && entries.actions[a].confirm.is_none(),
+                        "Layout {layout} cannot prompt for {a}"
                     );
                     a
                 }
@@ -662,6 +684,12 @@ pub fn handle(action: Action, home: &Path) -> Result<Value> {
             &manifest(dir)?,
             &name,
         )?)?);
+    }
+    if let Action::Confirm { name, view, row } = action {
+        let (_, task) = views::task(dir, &name, view.as_deref(), row.as_deref())
+            .map_err(|_| anyhow::anyhow!("Cannot resolve action for confirmation"))?;
+        let argv = task.confirm.context("Action has no confirmation command")?;
+        return views::confirm(&directory(dir, task.cwd.as_deref())?, &argv);
     }
     if let Action::Record { entry } = &action {
         serde_json::from_str::<serde_json::Map<String, Value>>(entry)

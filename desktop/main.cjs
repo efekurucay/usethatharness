@@ -100,7 +100,7 @@ function createWorkspace(root, initial = {}) {
     const { stdout } = await execute(cli, ['--json', 'workspace', ...args], {
       cwd,
       windowsHide: true,
-      timeout: 6000,
+      timeout: args[0] === 'confirm' ? 67000 : 6000,
       maxBuffer: 524288,
     });
     return JSON.parse(stdout);
@@ -188,6 +188,16 @@ function createWorkspace(root, initial = {}) {
       throw Error('Project view unavailable');
     });
   });
+  function actionArgs(name, context) {
+    if (!valid(name)) throw Error('Invalid action');
+    if (!context) return [name];
+    if (!valid(context.run) || !valid(context.view) || typeof context.rowId !== 'string')
+      throw Error('Invalid row action');
+    return [context.run, '--view', context.view, '--row=' + context.rowId];
+  }
+  invoke('confirm', (name, context) =>
+    call('confirm', ...actionArgs(name, context)).catch(() => null),
+  );
   invoke('verify', async (name, layout) => {
     if (!valid(name)) throw Error('Invalid action');
     try {
@@ -199,18 +209,14 @@ function createWorkspace(root, initial = {}) {
   });
   invoke('save', (plan) => call('snapshot', '--save', JSON.stringify(plan)));
   invoke('select', async (name, mode, cols, rows, context, inputs) => {
-    if (!valid(name) || !['shell', 'open', 'attach'].includes(mode) || !dimensions(cols, rows))
+    if (!['shell', 'open', 'confirmed', 'attach'].includes(mode) || !dimensions(cols, rows))
       throw Error('Invalid terminal');
     const id = ++nextId;
     const shell = mode === 'shell';
-    if (
-      context &&
-      (mode === 'attach' || !valid(context.run) || !valid(context.view) || typeof context.rowId !== 'string')
-    )
-      throw Error('Invalid row action');
+    if (context && mode === 'attach') throw Error('Invalid row action');
     const folder = shell && typeof context?.cwd === 'string' ? within(cwd, context.cwd) : cwd;
     if (!folder) throw Error('Invalid folder');
-    const action = context ? [context.run, '--view', context.view, '--row=' + context.rowId] : [name];
+    const action = actionArgs(name, context);
     for (const [key, value] of Object.entries(inputs ?? {})) {
       if (!valid(key) || typeof value !== 'string') throw Error('Invalid input');
       action.push('--input=' + key + '=' + value);
@@ -227,7 +233,9 @@ function createWorkspace(root, initial = {}) {
       sessions.attach(id, name, cols, rows);
       return;
     }
-    if (!direct && mode !== 'attach') {
+    // A tmux attachment reports detachment, not the exit code of the confirmed command.
+    const foreground = direct || mode === 'confirmed';
+    if (!foreground && mode !== 'attach') {
       const result = await call('open', ...(shell ? ['--shell', ...(context?.cwd ? ['--cwd=' + context.cwd] : []), name] : ['--hold', ...action]));
       if (result.started !== name) throw Error('Session name mismatch');
     }
@@ -239,7 +247,7 @@ function createWorkspace(root, initial = {}) {
           : process.env.SHELL || '/bin/sh'
         : cli;
     if (direct && mode === 'attach') throw Error('Session has ended');
-    const args = direct
+    const args = foreground
       ? shell
         ? process.platform === 'win32'
           ? ['-NoLogo', '-NoProfile']
@@ -255,7 +263,7 @@ function createWorkspace(root, initial = {}) {
     });
     const exit = Promise.withResolvers();
     exits.add(exit.promise);
-    const client = { id, term, name };
+    const client = { id, term, name, foreground };
     clients.set(id, client);
     notify({ type: 'attached', name, id });
     // Coalesce small PTY fragments. Pause the reader if the canvas falls behind.
@@ -428,7 +436,7 @@ function createWorkspace(root, initial = {}) {
   win.on('close', (event) => {
     if (asked) told(undefined, true);
     event.preventDefault();
-    if (closing || (direct && clients.size && !confirmStop('all window sessions'))) return;
+    if (closing || ([...clients.values()].some((c) => c.foreground) && !confirmStop('all window sessions'))) return;
     closing = true;
     // Keep the Node event loop alive through native PTY exit callbacks.
     detachAll();

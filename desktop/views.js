@@ -28,6 +28,271 @@ function badge(node, state = 'unknown', message = '') {
 }
 export const keyOf = (view, id) => JSON.stringify([view, id]);
 
+const normalize = (text) => text.toLowerCase().replace(/ı/g, 'i').replace(/i\u0307/g, 'i');
+
+function sectionsOf(items) {
+  const byId = new Map(items.map((item) => [item.row.id, item]));
+  const sections = new Map([['', []]]);
+  for (const item of items) {
+    item.parent = byId.get(item.row.parent);
+    item.children = [];
+    item.waiting = !!item.row.needs;
+  }
+  // Drop every edge in a cycle, keeping children that lead into it.
+  for (const item of items) {
+    const chain = [];
+    let next = item;
+    while (next && !next.root && !next.visiting) {
+      next.visiting = true;
+      chain.push(next);
+      next = next.parent;
+    }
+    if (next && !next.root)
+      for (const member of chain.slice(chain.indexOf(next))) member.parent = undefined;
+    for (const member of chain.reverse()) {
+      member.root = member.parent?.root ?? member;
+      member.depth = member.parent ? member.parent.depth + 1 : 0;
+    }
+    const title = item.root.row.group ?? '';
+    if (!sections.has(title)) sections.set(title, []);
+    if (item.parent) item.parent.children.push(item);
+    else sections.get(title).push(item);
+    const { row } = item;
+    item.search = normalize([row.title, row.id, row.detail, title, row.group,
+      ...(row.tags ?? []).flatMap((tag) => [tag.title, tag.text])].join('\n'));
+  }
+  for (const item of items) {
+    if (!item.waiting) continue;
+    for (let p = item.parent; p && !p.waiting; p = p.parent) p.waiting = true;
+  }
+  const first = (a, b) => Number(b.waiting) - Number(a.waiting);
+  return Array.from(sections, ([title, roots]) => {
+    const members = [];
+    const stack = roots.sort(first).reverse();
+    while (stack.length) {
+      const item = stack.pop();
+      members.push(item);
+      stack.push(...item.children.sort(first).reverse());
+    }
+    return { title, members };
+  });
+}
+
+function rowList(group, heading, list, key) {
+  const saved = JSON.parse(localStorage.getItem(key) ?? '{}');
+  const folded = new Set(saved.folded);
+  const choices = new Map(saved.choices);
+  const save = () => localStorage.setItem(key, JSON.stringify({ folded: [...folded], choices: [...choices] }));
+  const toggle = element('button', null, 'filter');
+  toggle.title = 'Filter ' + heading.firstChild.data;
+  toggle.setAttribute('aria-label', toggle.title);
+  toggle.append(icon('filter-icon'));
+  toggle.hidden = true;
+  const count = element('span');
+  heading.append(count);
+  const line = element('div', null, 'filters');
+  const query = element('input');
+  query.placeholder = 'Filter…';
+  query.setAttribute('aria-label', 'Search ' + heading.firstChild.data);
+  const menus = element('div', null, 'facets');
+  const chips = element('div', null, 'chips');
+  const clear = element('button', 'Clear');
+  const empty = element('p', 'Nothing matches');
+  const reset = element('button', 'Clear');
+  empty.append(reset);
+  line.append(query, menus);
+  group.append(toggle, line, chips, list);
+  function expand(open) {
+    line.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+  }
+  expand(false);
+  toggle.onclick = () => {
+    expand(line.hidden);
+    if (!line.hidden) query.focus();
+  };
+  let sections = [], total = 0, tagged = false, signature;
+  function filter() {
+    const needle = normalize(query.value.trim());
+    let found = 0;
+    for (const { title, members, button, size, waits } of sections) {
+      const closed = folded.has(title);
+      let matches = 0, waiting = 0;
+      for (const item of members) {
+        const { card, row } = item;
+        let match = item.search.includes(needle);
+        for (const [label, values] of choices)
+          if (!row.tags?.some((tag) => tag.title === label && values.includes(tag.text))) {
+            match = false;
+            break;
+          }
+        if (card.hidden !== (closed || !match)) card.hidden = closed || !match;
+        if (match) {
+          matches++;
+          if (row.needs) waiting++;
+        }
+      }
+      if (button) {
+        button.hidden = !matches;
+        button.setAttribute('aria-expanded', String(!closed));
+        size.textContent = matches;
+        waits.textContent = closed && waiting ? waiting + ' waiting' : '';
+      }
+      found += matches;
+    }
+    const active = !!(choices.size || needle);
+    count.textContent = active ? found + ' of ' + total : '';
+    toggle.hidden = !(active || tagged || total > 8);
+    if (toggle.hidden) expand(false);
+    clear.hidden = !active;
+    empty.hidden = !!found;
+    empty.firstChild.data = active ? 'Nothing matches' : 'None yet';
+    reset.hidden = !active;
+  }
+  query.oninput = filter;
+  group.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || line.hidden || menus.querySelector(':popover-open')) return;
+    event.preventDefault();
+    if (query.value) {
+      query.value = '';
+      filter();
+      query.focus();
+    } else {
+      expand(false);
+      toggle.focus();
+    }
+  });
+  function select(title, text, checked) {
+    const values = new Set(choices.get(title));
+    if (checked) values.add(text);
+    else values.delete(text);
+    if (values.size) choices.set(title, [...values]);
+    else choices.delete(title);
+    save();
+    showChoices();
+    filter();
+  }
+  function showChoices() {
+    chips.replaceChildren();
+    for (const [title, values] of choices)
+      for (const text of values) {
+        const label = title + ': ' + text;
+        const chip = element('button');
+        chip.append(element('span', label), '×');
+        chip.setAttribute('aria-label', 'Remove ' + label);
+        chip.onclick = () => {
+          select(title, text, false);
+          (toggle.hidden ? heading : line.hidden ? toggle : query).focus();
+        };
+        chips.append(chip);
+      }
+    chips.append(clear);
+    for (const input of menus.querySelectorAll('input'))
+      input.checked = choices.get(input.name)?.includes(input.value) ?? false;
+  }
+  clear.onclick = reset.onclick = () => {
+    choices.clear();
+    query.value = '';
+    save();
+    showChoices();
+    filter();
+    (toggle.hidden ? heading : line.hidden ? toggle : query).focus();
+  };
+  function facets(items) {
+    const titles = new Map();
+    for (const { row } of items)
+      for (const { title, text } of row.tags ?? []) {
+        if (!titles.has(title)) titles.set(title, new Map());
+        const values = titles.get(title);
+        if (!values.has(text)) values.set(text, new Set());
+        values.get(text).add(row.id);
+      }
+    tagged = !!titles.size;
+    const next = JSON.stringify([...titles].map(([title, values]) =>
+      [title, [...values].map(([text, ids]) => [text, ids.size])]));
+    if (signature === next) return;
+    signature = next;
+    const focused = document.activeElement;
+    const open = menus.querySelector(':popover-open');
+    const top = open?.scrollTop;
+    const current = menus.contains(focused) && (focused.name || focused.textContent);
+    menus.replaceChildren();
+    for (const [title, values] of titles) {
+      const button = element('button', title);
+      button.title = title;
+      const menu = element('div', null, 'values');
+      menu.popover = 'auto';
+      menu.setAttribute('role', 'group');
+      menu.setAttribute('aria-label', title);
+      button.popoverTargetElement = menu;
+      button.setAttribute('aria-expanded', 'false');
+      menu.onbeforetoggle = (e) => button.setAttribute('aria-expanded', String(e.newState === 'open'));
+      for (const [text, ids] of values) {
+        const input = element('input');
+        input.type = 'checkbox';
+        input.name = title;
+        input.value = text;
+        input.checked = choices.get(title)?.includes(text) ?? false;
+        input.onchange = () => select(title, text, input.checked);
+        const label = element('label');
+        label.append(input, element('span', text), element('span', ids.size));
+        menu.append(label);
+      }
+      menus.append(button, menu);
+      if (open?.ariaLabel === title) {
+        menu.showPopover({ source: button });
+        menu.scrollTop = top;
+      }
+      if (current === title) {
+        const option = [...menu.querySelectorAll('input')].find((input) => input.value === focused.value);
+        (option ?? button).focus({ preventScroll: true });
+      }
+    }
+    if (current && document.activeElement === document.body) query.focus({ preventScroll: true });
+  }
+  showChoices();
+  return (items) => {
+    const scroll = group.closest('.scroll');
+    const top = scroll.scrollTop;
+    const focused = document.activeElement;
+    const id = focused.closest('article')?.dataset.id;
+    total = items.length;
+    sections = sectionsOf(items);
+    const fragment = document.createDocumentFragment();
+    for (const section of sections) {
+      const { title, members } = section;
+      if (title) {
+        const button = element('button', null, 'fold');
+        section.button = button;
+        section.size = element('span');
+        section.waits = element('span', null, 'needs');
+        button.append(element('span', title), section.size, section.waits);
+        button.onclick = () => {
+          if (!folded.delete(title)) folded.add(title);
+          save();
+          filter();
+        };
+        fragment.append(button);
+      }
+      for (const { card, depth } of members) {
+        if (depth) card.style.marginLeft = Math.min(depth * 12, 48) + 'px';
+        fragment.append(card);
+      }
+    }
+    facets(items);
+    filter();
+    fragment.append(empty);
+    const restore = list.contains(focused) || focused === reset;
+    list.replaceChildren(fragment);
+    if (restore) {
+      const target = focused === reset ? reset : id ? items.find(({ row }) => row.id === id)?.card.firstChild
+        : sections.find(({ title }) => title === focused.firstChild?.textContent)?.button;
+      (target ?? heading).focus({ preventScroll: true });
+    }
+    scroll.scrollTop = top;
+  };
+}
+
 export function createRail({ api, openPage, openPane, shell, start, sessionPanes, focus, fail, enterSpace, changed }) {
   const sessions = new Map();
   const rows = new Map();
@@ -239,18 +504,18 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     ];
     return choose(entries, point);
   }
-  function addView(name, view, actions, needed) {
+  function addView(name, view, actions, needed, root) {
     const group = element('details');
     const heading = element('summary', view.title);
     heading.append(element('b'));
-    const list = element('div');
+    const list = element('div', null, 'rows');
     const reload = element('button');
     reload.append(icon('refresh-icon'));
     reload.title = 'Refresh ' + view.title;
     reload.setAttribute('aria-label', reload.title);
     const error = element('p', 'Could not be read. Check the project command.');
     error.hidden = true;
-    group.append(heading, list, error);
+    group.append(heading);
     if (view.icon) {
       group.dataset.icon = view.icon;
       group.toggleAttribute('data-last', view.icon === 'settings');
@@ -263,9 +528,10 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
         if (row) return enter(keyOf(name, row.id)).catch(fail);
         fail(Error(view.title + ' could not be read. Check the project command.'));
       };
-      group.append(open);
+      group.append(open, list);
       list.hidden = true;
     } else group.append(reload);
+    const render = !view.icon && rowList(group, heading, list, JSON.stringify(['view', root, name]));
     if (view.add) {
       const add = element('button', null, 'add');
       add.append(icon('plus'));
@@ -273,8 +539,10 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       add.setAttribute('aria-label', add.title);
       add.onclick = () =>
         (terminals.has(view.add) ? openPane(view.add, 'attach') : start(view.add)).catch(fail);
-      group.append(add);
+      if (view.icon) group.append(add);
+      else group.querySelector('.filters').before(add);
     }
+    group.append(error);
     loaders.set(group, load);
     $(view.icon ? 'places' : 'views').append(group);
     const interval = (view.refreshSeconds || 0) * 1000;
@@ -300,15 +568,14 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
         return;
       }
       pending = false;
+      const refocus = document.activeElement === reload;
       reload.disabled = true;
       if (!rows.has(group)) list.replaceChildren(element('p', 'Loading…'));
       try {
         const result = await api.view(name);
         if (!group.isConnected) return;
         const items = [];
-        const fragment = document.createDocumentFragment();
-        // What waits for the person comes first.
-        for (const row of result.rows.toSorted((a, b) => !!b.needs - !!a.needs)) {
+        for (const row of result.rows) {
           const card = element('article');
           card.dataset.id = row.id;
           const show = element('button', null, 'title');
@@ -326,14 +593,13 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
             menuOf(name, row, keyboard ? { x: left + 16, y: bottom } : undefined).catch(fail);
           };
           card.append(show);
-          fragment.append(card);
           items.push({ row, tag, card, marks });
         }
-        if (!items.length) fragment.append(element('p', 'None yet'));
         needed = items.some(({ row }) => row.needs);
         error.hidden = true;
         const before = rows.get(group);
-        list.replaceChildren(fragment);
+        if (render) render(items);
+        items.sort((a, b) => Number(!!b.row.needs) - Number(!!a.row.needs));
         rows.set(group, { name, items });
         // One just made is what comes next.
         if (fresh?.name === name && fresh.until > Date.now() && before) {
@@ -351,6 +617,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       } finally {
         reload.disabled = false;
         if (!group.isConnected) return;
+        if (refocus && document.activeElement === document.body) reload.focus({ preventScroll: true });
         if (pending) void load();
         else if (interval) {
           due = Date.now() + interval;
@@ -489,7 +756,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
         $('lists').hidden = !list;
         $('lists').lastElementChild.textContent = $('lists').title = list?.title ?? '';
         first = Promise.all(
-          views.map(([name, view]) => addView(name, view, data.actions, needed.has(name))),
+          views.map(([name, view]) => addView(name, view, data.actions, needed.has(name), data.root)),
         );
       }
       schedule();

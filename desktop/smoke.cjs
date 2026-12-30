@@ -78,7 +78,30 @@ async function run() {
           argv: ['node', '-e', 'console.log(process.argv[1])', JSON.stringify({ rows: [{ id: 'tool', title: 'Tool', page: url + 'tool', needs: 'Look' }] })],
         },
       },
-      $panels: [{ title: 'Build <local>', actions: ['watch', 'check'] }],
+      $panels: [{ title: 'Build <local>', actions: ['watch', 'check', 'apply'] }],
+      apply: {
+        description: 'Apply changes',
+        confirm: ['node', '-e', `
+          const fs = require('fs');
+          const mode = fs.readFileSync('answer', 'utf8');
+          if (mode === 'fail') { console.error('private'); process.exit(1); }
+          if (mode === 'bad') { console.log('private'); process.exit(0); }
+          const reply = () => console.log(JSON.stringify({
+            ok: mode !== 'blocked', text: 'Review', items: [{ title: '<b>Item</b>', text: process.argv[1] }],
+            reasons: mode === 'blocked' ? ['Not ready'] : []
+          }));
+          if (mode === 'slow') {
+            fs.writeFileSync('checking', '');
+            setTimeout(() => { reply(); fs.writeFileSync('answered', ''); }, 900);
+          }
+          else reply();
+        `, 'item={row}'],
+        argv: ['node', '-e', `
+          const fs = require('fs');
+          fs.appendFileSync('applied', 'x');
+          setTimeout(() => process.exit(fs.readFileSync('answer', 'utf8') === 'error' ? 7 : 0), 300);
+        `],
+      },
       create: {
         description: 'Create',
         argv: ['node', '-e', "require('fs').writeFileSync('made',String(process.argv.slice(1)))", '--', '{key}', '{parts}', '{type}'],
@@ -93,8 +116,9 @@ async function run() {
         description: 'Ungrouped',
         argv: ['node', '-e', 'console.log(process.cwd());setInterval(()=>{},1000)'],
       },
-      $layouts: require('./fixture.cjs').layouts,
+      $layouts: restoring ? undefined : require('./fixture.cjs').layouts,
       watch: {
+        confirm: restoring ? ['node', '-e', "require('fs').appendFileSync('runs','x')"] : undefined,
         cwd: 'app folder',
         ready: { url: url + 'health', contains: 'Preview ready' },
         description: 'Test input',
@@ -115,7 +139,10 @@ async function run() {
         actions: [{ title: 'Run', run: 'extra' }],
       },
       { id: 'local', title: 'Local page', page: url + 'item' },
-      ...Array.from({ length: 30 }, (_, i) => ({ id: String(i), title: 'Build ' + i })),
+      ...Array.from({ length: 30 }, (_, i) => ({
+        id: String(i), title: 'Build ' + i,
+        actions: i === 1 ? [{ title: 'Review row', run: 'apply' }] : [],
+      })),
     ],
   }));
   if (!direct && !restoring) call('open', 'watch');
@@ -206,6 +233,11 @@ async function run() {
     assert.equal(await js("document.querySelector('.right').style.getPropertyValue('--ratio')"), '54%');
     assert.equal(await js("document.querySelectorAll('.tab[hidden] .right .down .pane').length"), 2);
     assert.equal(readFileSync(join(root, 'app folder', 'runs'), 'utf8'), 'x');
+    assert.equal(await js("document.getElementById('ask').open"), false);
+    await js("document.querySelector('#views details:last-child summary').click()");
+    await until(() => js("!!document.querySelector('#views .fold[aria-expanded=false]')"));
+    assert.equal(await js("document.querySelector('#views details:last-child .filters input').value"), '');
+    assert.equal(await js("document.querySelector('#views .values input').checked"), true);
     approve = true;
     const closed = new Promise((resolve) => win.once('closed', resolve));
     win.close();
@@ -480,7 +512,7 @@ async function run() {
     const cover = document.querySelector('.cover p');
     if (cover) console.log('cover:' + cover.textContent);
   }).observe(document.getElementById('terminal'), { childList: true, subtree: true })`);
-  await js("document.querySelector('#views details > button:last-child').click()");
+  await js("document.querySelector('#views details > button.add').click()");
   await js("document.querySelector('#ask form').requestSubmit()");
   assert(await js("document.getElementById('ask').open"), 'an empty answer must not be taken');
   assert.equal(await js("document.querySelectorAll('#ask b').length"), 0);
@@ -496,6 +528,7 @@ async function run() {
   assert.equal(readFileSync(join(root, 'made'), 'utf8'), 'K 1,b,two  spaces');
   await until(() => js("!document.querySelector('.tab-button[data-name=create]')"));
   console.log('Action form PASS');
+  await require('./test.cjs').confirmation({ root, js, until, wc });
   rowSession = JSON.parse(call('view', 'items')).rows[0].actions[0].session;
   await require('./test.cjs')({
     root, js, until, wc, hosted,
@@ -532,6 +565,7 @@ async function run() {
   await until(() => js(`document.querySelectorAll('.tab-button').length === ${tabCount + 2} && import('./panes.js').then(m => !!m.active?.id)`));
   assert.deepEqual(await js("[...document.querySelectorAll('.tab-button:not([hidden])')].slice(-2).map((tab) => tab.textContent)"), ['Shell', 'Shell 2']);
   console.log('Queued shell tabs PASS');
+  await require('./test.cjs').filters({ root, js, until, wc });
   assert.deepEqual(errors, []);
   const closed = new Promise((resolve) => win.once('closed', resolve));
   win.close();

@@ -257,7 +257,7 @@ async function open(name, mode, direction, context, inputs) {
   }
   const el = element('div', 'pane');
   const tab = target ? target.tab : newTab();
-  const pane = { name, context, inputs, tab, el, queued: [] };
+  const pane = { name, context, inputs, tab, el, queued: [], confirmed: mode === 'confirmed' };
   tab.first ??= pane;
   // The select reply and attached event can arrive in either order.
   const attached = new Promise((resolve) => {
@@ -360,7 +360,7 @@ export async function closePanes(list) {
       if (!direct && !pane.page && !pane.done && !busy.includes(pane) && !rests(pane)) continue;
       if (!pane.page && !(await api.remove(pane.id))) break;
       gone.push(pane);
-      if (!pane.page && !direct)
+      if (!pane.page && !direct && (hosted || !pane.confirmed))
         await api.stop(pane.name).catch((e) => {
           if (!pane.done) throw e;
         });
@@ -377,7 +377,6 @@ export async function closePanes(list) {
 async function closePane() {
   if (active) await closePanes([active]);
 }
-/** What only adds a row needs no terminal in sight, unless it fails or the person wants to see it. */
 function cover(pane) {
   pane.cover = element('div', 'cover');
   const said = element('p', '');
@@ -465,7 +464,8 @@ export function setup(options) {
     if (m.type === 'attached' && pending?.name === m.name) {
       pending.id = m.id;
       panes.set(m.id, pending);
-      if (hosted && adds(pending)) cover(pending);
+      if (hosted && options.confirmed(pending)) pending.confirmed = true;
+      if (pending.confirmed || (hosted && adds(pending))) cover(pending);
       for (const text of pending.queued) api.input(m.id, text);
       pending.queued.length = 0;
       pending.connected();
@@ -481,8 +481,7 @@ export function setup(options) {
     if (m.type === 'detached') {
       p.done = true;
       p.code = m.exitCode;
-      // A shell that was left has nothing more to show, nor has what only adds a row.
-      if (!p.code && (SHELL.test(p.context?.run ?? p.name) || onEnd(p))) {
+      if (p.code === 0 && (SHELL.test(p.context?.run ?? p.name) || onEnd(p) || p.confirmed)) {
         remove(p);
         // The host keeps what has ended until it is told.
         if (hosted) api.stop(p.name).catch(() => {});

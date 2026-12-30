@@ -13,7 +13,7 @@ import {
   openPane,
   setup,
 } from './panes.js';
-import { ask } from './ask.js';
+import { ask, confirmAction } from './ask.js';
 import { createRail, markOf, icon } from './views.js';
 const api = window.workspace;
 const $ = (id) => document.getElementById(id);
@@ -313,16 +313,19 @@ function row(name, task, live, label = name) {
   return line;
 }
 /** Starts an action, after asking for what it needs. */
-async function start(name, context) {
+async function start(name, context, inputs) {
   const task = data.actions[context?.run ?? name];
-  let inputs;
-  if (task.inputs?.length) {
+  if (task.confirm) {
+    if (!api.confirm) throw Error('Use Electron for actions with confirmation.');
+    if (!(await confirmAction(task.description, () => api.confirm(name, context)))) return;
+  }
+  if (!inputs && task.inputs?.length) {
     if (!api.view) throw Error('Use Electron or the CLI for actions with inputs.');
     inputs = await ask([task.description, task.row && context?.rowId].filter(Boolean).join(' '), task.inputs);
     layout();
     if (!inputs) return;
   }
-  return openPane(name, 'open', undefined, context, inputs);
+  return openPane(name, task.confirm ? 'confirmed' : 'open', undefined, context, inputs);
 }
 const folded = new Set();
 function renderActions({ panels, actions, terminals, layouts }) {
@@ -592,7 +595,7 @@ async function load() {
     titleOf,
     stateOf: (name) => rail?.stateOf(name) ?? 'unknown',
     again: ({ name, context, inputs }) =>
-      (/^shell(-\d+)?$/.test(name) ? shell(undefined, context) : openPane(name, 'open', undefined, context, inputs)).catch(fail),
+      (/^shell(-\d+)?$/.test(name) ? shell(undefined, context) : start(name, context, inputs)).catch(fail),
     onFocus(pane) {
       document.body.classList.toggle('paged', !!rail?.wide(spaceOf(pane)));
       rail?.focus(pane);
@@ -604,6 +607,7 @@ async function load() {
       remember(key);
       drawOverview();
     },
+    confirmed: ({ name, context }) => !!data.actions[context?.run ?? name]?.confirm,
     adds: ({ name, context }) => !!rail?.adds(context?.run ?? name),
     onEnd: ({ name, context }) => !!rail?.added(context?.run ?? name),
   });
@@ -628,7 +632,8 @@ async function load() {
         }
         if (saved && step.place !== 'tab') focus(opened[step.target], false);
         const mode = live ? 'attach' : saved || step.shell ? 'shell' : 'open';
-        const pane = await openPane(name, mode, step.place === 'tab' ? undefined : step.place);
+        const context = live ? data.sessions?.find((s) => s.name === name && s.rowId) : undefined;
+        const pane = await openPane(name, mode, step.place === 'tab' ? undefined : step.place, context);
         opened.push(pane);
         if (saved && step.place !== 'tab')
           pane.el.parentElement.style.setProperty('--ratio', step.ratio + '%');

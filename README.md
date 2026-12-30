@@ -210,6 +210,14 @@ Set `"add": "new-item"` in a project view to show that action as a button below 
 
 An action started from a row can take the ID of that row as `{row}` in its `argv`. Set `"adds": "items"` when it makes a row in another view. Actions that add a row keep their terminal out of sight while they run, close it when they end well and select the new row. A failure shows the terminal. **Show details** does so at any time.
 
+To ask for approval in Electron, set `"confirm": ["mytool", "preview", "{row}"]` on the action. Supply a read-only command that runs in the action's directory. Both commands accept `{row}` in arguments only. Inspect the preview with `uth workspace confirm <name> [--view V --row R]`. It has 60 seconds to print one JSON object up to 256 KiB, with optional `text` and up to 32 entries each in `items` and `reasons`.
+
+```json
+{"ok":true,"text":"Review the changes","items":[{"title":"Item","text":"Archive this row"}],"reasons":[]}
+```
+
+Only `ok: true` offers the action. Use `ok: false` with reasons to explain a refusal. Approval covers one launch. The terminal stays covered until failure or **Show details** and closes on success. In tmux mode these actions run in a window-local terminal so Electron can see the exit code. Keep them out of `$layouts`. Direct CLI `run` and `open` do not ask for approval.
+
 ### Project views
 
 In a trusted checkout, add a dynamic list to the Electron rail with `$views`. By default, opening the section runs its argv in the project root. Set `refreshSeconds` to a whole number of at least 30 to run it at window startup and periodically while the window is visible, even with the section closed. Review the command before opening the workspace.
@@ -230,6 +238,7 @@ The command has five seconds to print one JSON object up to 256 KiB. The rendere
 ```json
 { "rows": [{
   "id": "TV-1", "title": "Improve search", "detail": "3 repositories, 2 changed",
+  "group": "This week", "tags": [{ "title": "Status", "text": "In progress" }],
   "state": "working", "cwd": ".worktrees/TV-1", "needs": "Review the search results",
   "actions": [{ "title": "Open Claude", "run": "claude" }],
   "facts": [{ "title": "web", "text": "Pull request open", "url": "https://example.org/pull/1" }],
@@ -240,13 +249,17 @@ The command has five seconds to print one JSON object up to 256 KiB. The rendere
 
 The first read displays **Loading…**. Later refreshes keep the last successful rows visible.
 
+Ungrouped rows come first, then foldable `group` headings in order of first appearance. Set `parent` to a row ID in this view (up to 128 UTF-8 bytes) to nest a row under it in the same group. Missing parents and cyclic links are ignored. Supply up to eight `tags`. Group names, tag titles and values take up to 256 UTF-8 bytes each. These fields and parent IDs must be nonblank and contain no control characters.
+
+**Filter** appears for tagged lists or more than eight rows. Search titles, IDs, details, groups and tags, or check values to match any selected value per title and all selected titles. Escape clears the text, then closes the filters. Folds and tag selections persist per project and view. Search text lasts only in the window. **Ctrl Shift P** still reaches every row.
+
 A row is a place with its own tabs. **Overview** shows its actions, `facts` (up to 32, a `state` colors one) and `links` (up to 8). Addresses must be HTTPS without credentials. Right-click the row for the same actions, a shell in its folder, its links, and actions marked `"menu": true`, which appear only there and in search. Set `"row": true` on a manifest action that means nothing without a row. It is then offered in rows only and refuses to start without `--view` and `--row`. **Copy** offers each text of `copy` (up to 12), or the ID without one.
 
 The strip at the far left holds the places of the window: the lists of rows under the title of the first one, each view with an `icon`, and **Terminals** for those that belong to no row. Give a view an `icon` (`book`, `chart`, `clock`, `rocket` or `settings`) when it is a tool and not a list. Its button opens the page of its first row over the whole window. Views appear in the order of the manifest, `settings` always last.
 
 Set an optional `page` to a local HTTP address on `127.0.0.1`, `localhost` or `[::1]` without credentials. Selecting the row opens an isolated tab above the terminals. Select it again to return without reloading, or close its tab. The side browser remains independent. Page addresses can contain keys. Keep them out of row labels and logs. HTTPS links that open a new window go to the default browser, and the page may write to the clipboard. Layouts save only terminals.
 
-Set `needs` to nonblank text up to 256 UTF-8 bytes without control characters. These rows come first in their list and show the text in place of the detail. Omit `needs` in the next response to clear it. When the window becomes visible again, it rechecks untimed views with outstanding requests, even if collapsed. The window keeps no history. Use `refreshSeconds` for discovery on a fresh launch.
+Set `needs` to nonblank text up to 256 UTF-8 bytes without control characters. These rows come first within their group, together with their parents, and show the text in place of the detail. Omit `needs` in the next response to clear it. When the window becomes visible again, it rechecks untimed views with outstanding requests, even if collapsed. The window keeps no history of requests. Use `refreshSeconds` for discovery on a fresh launch.
 
 Inspect the interval with `uth --json workspace list` and rows with `uth --json workspace view items`. UTH adds a stable `session` name per (view, row ID, action). Launch with `uth workspace run claude --view items --row TV-1` or use `open` for tmux. Launch rechecks the row and named manifest action. A supplied row cwd overrides the action cwd and must resolve inside the project.
 

@@ -445,8 +445,122 @@ output {
   right: 0;
   opacity: 1;
 }
-#views details > button:only-of-type {
+#views details:not(:has(> .add)) > button:first-of-type {
   right: 0;
+}
+#views details > button.filter {
+  opacity: 1;
+  right: 28px;
+}
+#views details:has(> .add) > button.filter {
+  right: 56px;
+}
+#views summary span {
+  margin-left: 6px;
+  white-space: nowrap;
+}
+#views details[open] > summary {
+  padding-right: 30px;
+  overflow: hidden;
+}
+#views details[open]:has(> .add, > .filter:not([hidden])) > summary {
+  padding-right: 58px;
+}
+#views details[open]:has(> .add):has(> .filter:not([hidden])) > summary {
+  padding-right: 86px;
+}
+.filters, .facets, .chips, .values label, .fold {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.filters {
+  flex-wrap: wrap;
+}
+.filters input {
+  flex: 1 0 100%;
+  padding: 5px;
+  border-bottom: 1px solid var(--line);
+}
+.filters input:focus {
+  border-color: var(--soft);
+}
+.facets {
+  flex-wrap: wrap;
+}
+.facets button::after {
+  content: '▾';
+}
+.facets button {
+  display: block;
+  max-width: 100%;
+}
+.values {
+  position-area: bottom span-right;
+  position-try-fallbacks: flip-block;
+  inset: auto;
+  margin: 2px 0;
+  max-height: 40vh;
+  width: 210px;
+  padding: 5px;
+  border: 1px solid var(--chosen);
+  border-radius: 6px;
+  background: var(--raised);
+}
+.values label {
+  cursor: pointer;
+  padding: 4px;
+  overflow-wrap: anywhere;
+  color: var(--soft);
+}
+.values label:hover {
+  background: var(--chosen);
+}
+.values input {
+  flex: none;
+  accent-color: var(--soft);
+}
+.values span:last-child {
+  margin-left: auto;
+  color: var(--muted);
+}
+.chips {
+  flex-wrap: wrap;
+}
+.chips button, #views p button {
+  height: 23px;
+  max-width: 100%;
+}
+.chips button:not(:last-child) {
+  background: var(--raised);
+}
+#views p button {
+  display: inline-flex;
+  margin-left: 6px;
+}
+.fold {
+  width: 100%;
+  margin-top: 5px;
+  justify-content: start;
+  gap: 7px;
+  white-space: nowrap;
+}
+.fold span:first-child, .chips span, .facets button {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fold::before {
+  content: '›';
+  font-size: 15px;
+}
+.fold[aria-expanded=true]::before {
+  transform: rotate(90deg);
+}
+.fold .needs {
+  margin-left: auto;
 }
 #views details:is(:hover, :focus-within) > button {
   opacity: 1;
@@ -502,7 +616,10 @@ aside article {
   color: var(--soft);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -865,6 +982,8 @@ dialog::backdrop {
 }
 #ask {
   width: min(420px, 90vw);
+  max-height: 84vh;
+  overflow-wrap: anywhere;
 }
 #ask form {
   display: grid;
@@ -925,7 +1044,7 @@ dialog::backdrop {
   gap: 8px;
 }
 #ask form > div button {
-  height: 32px;
+  min-height: 32px;
   padding: 0 14px;
 }
 #ask form > div button:last-child {
