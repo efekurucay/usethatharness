@@ -185,7 +185,9 @@ Set `$app` in `uth.workspace.json` to label the Electron workspace. Reopen the w
 }
 ```
 
-Use a nonempty title. The optional icon is a project-relative PNG (up to 1 MiB and 1024 × 1024 pixels). Parent traversal and links outside the checkout are rejected. The title is plain text. The logo appears in the rail and as the Windows window icon or macOS Dock icon. Use a square image. The installed executable and its publisher identity stay unchanged.
+Use a nonempty title. The optional icon is a project-relative PNG (up to 1 MiB and 1024 × 1024 pixels). Parent traversal and links outside the checkout are rejected. The title is plain text. The logo appears at the top left and as the Windows window icon or macOS Dock icon. Use a square image. The installed executable and its publisher identity stay unchanged.
+
+A project that wants an account of the day sets `"activity": ["mytool", "activity"]` in `$app`. While the window is focused and the computer in use, Electron runs `uth workspace record` whenever another place comes to the front, at least every five minutes. That starts the command in the project root with one more argument, `{"view","id","title","from","to"}` as JSON. The project folder has an empty view and id. Three minutes without input end a stretch, and one under ten seconds is left out. UTH stores nothing itself.
 
 ### Actions that ask first
 
@@ -205,6 +207,8 @@ An action can ask for values before it runs. Each `{name}` in `argv` stands for 
 Electron shows a form. In a terminal use `uth workspace run new-item --input item=TV-1 --input repos=api,web`. Every input is required. An answer stays inside its argument, no shell reads it, and it cannot start with a hyphen. With `options` only those are taken, and `many` joins several with commas. Use these actions interactively. Startup layouts cannot prompt for answers and the Rust preview has no form. Keep secrets out of arguments.
 
 Set `"add": "new-item"` in a project view to show that action as a button below its rows. Open views load again when a terminal ends. With tmux, press Enter to close the terminal after the action finishes, or use Refresh while inspecting its output.
+
+An action started from a row can take the ID of that row as `{row}` in its `argv`. Set `"adds": "items"` when it makes a row in another view. Actions that add a row keep their terminal out of sight while they run, close it when they end well and select the new row. A failure shows the terminal. **Show details** does so at any time.
 
 ### Project views
 
@@ -229,15 +233,18 @@ The command has five seconds to print one JSON object up to 256 KiB. The rendere
   "state": "working", "cwd": ".worktrees/TV-1", "needs": "Review the search results",
   "actions": [{ "title": "Open Claude", "run": "claude" }],
   "facts": [{ "title": "web", "text": "Pull request open", "url": "https://example.org/pull/1" }],
-  "links": [{ "title": "Open in tracker", "url": "https://example.org/browse/TV-1" }]
+  "links": [{ "title": "Open in tracker", "url": "https://example.org/browse/TV-1" }],
+  "copy": [{ "title": "Key and title", "text": "TV-1 Improve search" }]
 }] }
 ```
 
 The first read displays **Loading…**. Later refreshes keep the last successful rows visible.
 
-A row is a place with its own tabs. **Overview** shows its actions, `facts` (up to 32, a `state` colors one) and `links` (up to 8). Addresses must be HTTPS without credentials. Right-click the row for the same actions, a shell in its folder, its links, and actions marked `"menu": true`, which appear only there and in search. Set `"row": true` on a manifest action that means nothing without a row. It is then offered in rows only and refuses to start without `--view` and `--row`. A single row named like its view stands at the bottom beside **Project folder**, which holds the terminals that belong to no row.
+A row is a place with its own tabs. **Overview** shows its actions, `facts` (up to 32, a `state` colors one) and `links` (up to 8). Addresses must be HTTPS without credentials. Right-click the row for the same actions, a shell in its folder, its links, and actions marked `"menu": true`, which appear only there and in search. Set `"row": true` on a manifest action that means nothing without a row. It is then offered in rows only and refuses to start without `--view` and `--row`. **Copy** offers each text of `copy` (up to 12), or the ID without one.
 
-Set an optional `page` to a local HTTP address on `127.0.0.1`, `localhost` or `[::1]` without credentials. Selecting the row opens an isolated tab above the terminals. Select it again to return without reloading, or close its tab. The side browser remains independent. Page addresses can contain keys. Keep them out of row labels and logs. Layouts save only terminals.
+The strip at the far left holds the places of the window: the lists of rows under the title of the first one, each view with an `icon`, and **Terminals** for those that belong to no row. Give a view an `icon` (`book`, `chart`, `clock`, `rocket` or `settings`) when it is a tool and not a list. Its button opens the page of its first row over the whole window. Views appear in the order of the manifest, `settings` always last.
+
+Set an optional `page` to a local HTTP address on `127.0.0.1`, `localhost` or `[::1]` without credentials. Selecting the row opens an isolated tab above the terminals. Select it again to return without reloading, or close its tab. The side browser remains independent. Page addresses can contain keys. Keep them out of row labels and logs. HTTPS links that open a new window go to the default browser, and the page may write to the clipboard. Layouts save only terminals.
 
 Set `needs` to nonblank text up to 256 UTF-8 bytes without control characters. These rows come first in their list and show the text in place of the detail. Omit `needs` in the next response to clear it. When the window becomes visible again, it rechecks untimed views with outstanding requests, even if collapsed. The window keeps no history. Use `refreshSeconds` for discovery on a fresh launch.
 
@@ -257,7 +264,7 @@ Agents can group actions in the desktop sidebar by editing `uth.workspace.json` 
 }
 ```
 
-Validate with `uth --json workspace list`. Each panel needs a nonempty title and at least one existing action. An action belongs to at most one panel. Unassigned actions stay in the Overview of **Project folder**. Refresh the sidebar to load edits. No host rebuild is needed.
+Validate with `uth --json workspace list`. Each panel needs a nonempty title and at least one existing action. An action belongs to at most one panel. Unassigned actions stay in the Overview of **Terminals**. Refresh the sidebar to load edits. No host rebuild is needed.
 
 Select an idle action to run it, or an open one to view its terminal. Open indicates a session, not service readiness. For direct PTYs, select the exit code to inspect retained output or the action name to rerun it. In tmux, held actions display the exit code inside their terminal. Expanding a panel never starts a process.
 

@@ -5,6 +5,7 @@
 :root {
   color-scheme: dark;
   --terminal: #101217;
+  --deep: #131519;
   --chrome: #191b1f;
   --raised: #212429;
   --chosen: #2b2f35;
@@ -23,7 +24,7 @@ body {
   margin: 0;
   display: grid;
   --left: clamp(232px, 19vw, 288px);
-  grid-template-columns: var(--left) minmax(0, 1fr) 5px var(--right);
+  grid-template-columns: 68px var(--left) minmax(0, 1fr) 5px var(--right);
   height: 100vh;
   background: var(--terminal);
   color: var(--text);
@@ -35,18 +36,19 @@ body {
     sans-serif;
   user-select: none;
 }
-body.folded {
+body:is(.folded, .paged) {
   --left: 0px;
 }
 body.closed {
-  grid-template-columns: var(--left) minmax(0, 1fr);
+  grid-template-columns: 68px var(--left) minmax(0, 1fr);
 }
 .closed section,
 .closed #split,
+.paged #sidebar,
 [hidden] {
   display: none !important;
 }
-.folded aside {
+:is(.folded, .paged) aside {
   visibility: hidden;
   overflow: hidden;
 }
@@ -156,17 +158,19 @@ aside header strong {
   text-overflow: ellipsis;
   font-weight: inherit;
 }
-aside header img {
-  flex: none;
+#logo img {
   object-fit: contain;
 }
 aside header span {
   font-weight: 400;
   color: var(--muted);
 }
-.inset:not(.folded) aside header,
-.inset.folded main header {
-  padding-left: 84px;
+/* The buttons of the system hang over the first places. */
+.inset #apps {
+  padding-top: var(--bar);
+}
+.inset:is(.folded, .paged) main header {
+  padding-left: 22px;
 }
 #new {
   margin-right: auto;
@@ -427,28 +431,27 @@ output {
 }
 
 /* Rows of the project. Choosing one shows its terminals or its page. */
-#views details,
-#places details {
+#views details {
   position: relative;
 }
-details > button {
+#views details > button {
   position: absolute;
   top: 0;
   right: 28px;
   width: 28px;
   opacity: 0;
 }
-details > button.add {
+#views details > button.add {
   right: 0;
   opacity: 1;
 }
-details > button:only-of-type {
+#views details > button:only-of-type {
   right: 0;
 }
-details:is(:hover, :focus-within) > button {
+#views details:is(:hover, :focus-within) > button {
   opacity: 1;
 }
-details > button:disabled .icon {
+#views details > button:disabled .icon {
   animation: turns 1s linear infinite;
 }
 @keyframes turns {
@@ -521,37 +524,71 @@ aside article {
   color: var(--waits);
 }
 
-/* Places that are always there */
-#places {
-  flex: none;
-  padding: 6px 8px 8px;
-  border-top: 1px solid var(--line);
+/* The places: the lists first, then what else the project brings */
+#apps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  padding: 0 6px 8px;
+  background: var(--deep);
+  -webkit-app-region: drag;
 }
-#places [data-alone] > :is(summary, button) {
+#logo {
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: var(--bar);
+  margin-bottom: 4px;
+}
+#places {
+  display: contents;
+}
+#places summary {
   display: none;
 }
+#places [data-last] {
+  order: 2;
+}
 #home {
-  width: 100%;
-  height: 34px;
-  justify-content: flex-start;
-  padding: 0 10px;
-  border-radius: 7px;
+  order: 1;
+  margin-top: auto;
 }
-#home strong {
-  flex: 1;
-  font-weight: 500;
-  text-align: left;
-}
-#home span {
+#apps button {
+  position: relative;
+  flex-direction: column;
+  gap: 4px;
+  width: 56px;
+  height: 50px;
+  padding: 0;
+  border-radius: 8px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1;
 }
-#home:hover:not([aria-current]) {
+#apps .icon {
+  width: 19px;
+  height: 19px;
+}
+#apps button:hover {
   background: var(--raised);
+  color: var(--text);
 }
-#home[aria-current] {
+#apps button[aria-current] {
   background: var(--chosen);
   color: var(--text);
+}
+#apps button[data-state]::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 13px;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--deep);
+  box-sizing: content-box;
+  border-radius: 50%;
+  background: var(--signal);
 }
 
 /* What is known of a row, and what can be started in it */
@@ -699,6 +736,19 @@ footer {
   display: flex;
   flex-direction: column;
   margin: 12px 8px 8px 16px;
+}
+.pane:has(> .cover) {
+  position: relative;
+}
+.cover {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  background: var(--terminal);
 }
 .pane .xterm {
   flex: 1;

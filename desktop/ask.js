@@ -11,19 +11,22 @@ export function sure(title, text, button) {
   const form = dialog.querySelector('form');
   const cancel = element('button', 'Cancel');
   cancel.type = 'button';
-  cancel.onclick = () => dialog.close();
   const go = element('button', button);
   const buttons = element('div');
   buttons.append(cancel, go);
   form.replaceChildren(element('h2', title), element('p', text), buttons);
   return new Promise((resolve) => {
-    let answer = false;
+    // Answered here and not by the event of closing, which can come when the next question is open already.
+    const end = (answer) => {
+      dialog.close();
+      resolve(answer);
+    };
+    cancel.onclick = () => end(false);
     form.onsubmit = (event) => {
       event.preventDefault();
-      answer = true;
-      dialog.close();
+      end(true);
     };
-    dialog.onclose = () => resolve(answer);
+    dialog.onclose = () => dialog.open || resolve(false);
     dialog.showModal();
     go.focus();
   });
@@ -74,18 +77,21 @@ export function ask(title, inputs) {
   });
   const cancel = element('button', 'Cancel');
   cancel.type = 'button';
-  cancel.onclick = () => dialog.close();
   const buttons = element('div');
-  buttons.append(cancel, element('button', 'Run'));
+  buttons.append(cancel, element('button', 'Start'));
   form.replaceChildren(element('h2', title), ...fields, buttons);
   return new Promise((resolve) => {
-    let answer = null;
+    // Answered here and not by the event of closing, which can come when the next question is open already.
+    const end = (answer) => {
+      dialog.close();
+      resolve(answer);
+    };
+    cancel.onclick = () => end(null);
     form.onsubmit = (event) => {
       event.preventDefault();
-      answer = values;
-      dialog.close();
+      end(values);
     };
-    dialog.onclose = () => resolve(answer);
+    dialog.onclose = () => dialog.open || resolve(null);
     dialog.showModal();
     // The page beside the terminals would cover it.
     window.dispatchEvent(new Event('resize'));

@@ -23,6 +23,8 @@ pub enum Action {
     List,
     /// Run one trusted project view and validate its rows.
     View { name: String },
+    /// Pass one JSON object to the activity command of the project.
+    Record { entry: String },
     /// Resolve a layout and its commands without launching or probing anything.
     Plan {
         layout: String,
@@ -127,6 +129,9 @@ struct Task {
     /// It means nothing without a row, and is offered in rows only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     row: bool,
+    /// The view it adds a row to. That row is shown when it ends well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    adds: Option<String>,
 }
 
 fn valid(name: &str) -> bool {
@@ -143,6 +148,9 @@ struct Branding {
     title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     icon: Option<String>,
+    /// Is given, as one JSON argument, how long a place was in front of the person.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    activity: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -150,7 +158,7 @@ struct Manifest {
     #[serde(rename = "$app")]
     app: Option<Branding>,
     #[serde(default, rename = "$views")]
-    views: BTreeMap<String, views::View>,
+    views: indexmap::IndexMap<String, views::View>,
     #[serde(default, rename = "$layouts")]
     layouts: BTreeMap<String, Vec<Pane>>,
     #[serde(default, rename = "$panels")]
@@ -350,6 +358,16 @@ fn parse_manifest(dir: &Path, bytes: &[u8]) -> Result<Manifest> {
                     .first()
                     .is_some_and(|s| !s.trim().is_empty() && !s.starts_with('-')),
             "Expected a description and argv for {name}"
+        );
+        ensure!(
+            task.adds
+                .as_ref()
+                .is_none_or(|view| entries.views.contains_key(view)),
+            "Unknown view that {name} adds to"
+        );
+        ensure!(
+            !task.argv[0].contains("{row}"),
+            "A row cannot name the program of {name}"
         );
         inputs::validate(&task.inputs, &task.argv)
             .with_context(|| format!("Invalid inputs for {name}"))?;
@@ -645,9 +663,26 @@ pub fn handle(action: Action, home: &Path) -> Result<Value> {
             &name,
         )?)?);
     }
+    if let Action::Record { entry } = &action {
+        serde_json::from_str::<serde_json::Map<String, Value>>(entry)
+            .context("Expected one JSON object")?;
+        let argv = manifest(dir)?
+            .app
+            .map(|app| app.activity)
+            .unwrap_or_default();
+        ensure!(!argv.is_empty(), "The project has no activity command");
+        let done = program(&argv[0])
+            .current_dir(dir)
+            .args(&argv[1..])
+            .arg(entry)
+            .stdin(std::process::Stdio::null())
+            .output()?;
+        ensure!(done.status.success(), "The activity command failed");
+        return Ok(json!({"recorded":true}));
+    }
     if matches!(action, Action::List) {
         let project = manifest(dir)?;
-        let mut result = json!({"root":dir,"actions":project.actions,"layouts":project.layouts,"panels":project.panels,"views":project.views});
+        let mut result = json!({"root":dir,"actions":project.actions,"layouts":project.layouts,"panels":project.panels,"views":project.views,"viewOrder":project.views.keys().collect::<Vec<_>>()});
         if let Some(app) = project.app {
             result["app"] = serde_json::to_value(app)?;
         }
@@ -763,7 +798,7 @@ pub fn handle(action: Action, home: &Path) -> Result<Value> {
                     .arg(url.unwrap_or_default())
                     .arg(layout.as_deref().unwrap_or_default())
                     .arg(&saved)
-                    .stdin(Stdio::null())
+                    .stdin(std::process::Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .spawn()?

@@ -73,7 +73,7 @@ export function overview(key = space) {
 const panes = new Map();
 export let active;
 export let term;
-let refresh, layout, direct, hosted, report, titleOf, stateOf, again, onFocus, onOverview, onEnd;
+let refresh, layout, direct, hosted, report, titleOf, stateOf, again, onFocus, onOverview, onEnd, adds;
 function element(type, cls) {
   const el = document.createElement(type);
   el.className = cls;
@@ -377,8 +377,23 @@ export async function closePanes(list) {
 async function closePane() {
   if (active) await closePanes([active]);
 }
+/** What only adds a row needs no terminal in sight, unless it fails or the person wants to see it. */
+function cover(pane) {
+  pane.cover = element('div', 'cover');
+  const said = element('p', '');
+  said.textContent = pane.title + '…';
+  const show = element('button', 'link');
+  show.textContent = 'Show details';
+  show.onclick = () => {
+    pane.cover.remove();
+    if (active === pane) pane.term.focus();
+  };
+  pane.cover.append(said, show);
+  pane.el.append(pane.cover);
+}
 /** Under what has ended: how, and what can be done now. */
 function ended(pane) {
+  pane.cover?.remove();
   const bar = element('div', 'ended');
   const said = element('span', pane.code ? 'failed' : '');
   said.textContent = pane.code ? 'Ended with code ' + pane.code : 'Ended';
@@ -404,7 +419,7 @@ function cycle(tabs, step) {
   else focus([...panes.values()].find((p) => p.el === next));
 }
 export function setup(options) {
-  ({ refresh, layout, direct, hosted, report, titleOf, stateOf, again, onFocus, onOverview, onEnd } = options);
+  ({ refresh, layout, direct, hosted, report, titleOf, stateOf, again, onFocus, onOverview, onEnd, adds } = options);
   onError = options.fail;
   $('about').onclick = () => overview();
   const mac = navigator.platform.startsWith('Mac');
@@ -450,6 +465,7 @@ export function setup(options) {
     if (m.type === 'attached' && pending?.name === m.name) {
       pending.id = m.id;
       panes.set(m.id, pending);
+      if (hosted && adds(pending)) cover(pending);
       for (const text of pending.queued) api.input(m.id, text);
       pending.queued.length = 0;
       pending.connected();

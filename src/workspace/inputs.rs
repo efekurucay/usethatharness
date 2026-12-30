@@ -23,7 +23,10 @@ pub(super) fn validate(inputs: &[Input], argv: &[String]) -> Result<()> {
     for input in inputs {
         let slot = format!("{{{}}}", input.name);
         ensure!(
-            valid(&input.name) && names.insert(&input.name) && !input.title.trim().is_empty(),
+            valid(&input.name)
+                && input.name != "row"
+                && names.insert(&input.name)
+                && !input.title.trim().is_empty(),
             "Inputs need distinct names and a title"
         );
         ensure!(
@@ -44,7 +47,7 @@ pub(super) fn validate(inputs: &[Input], argv: &[String]) -> Result<()> {
 }
 
 /// An answer that starts with a hyphen could be taken as an option of the program.
-fn plain(value: &str) -> bool {
+pub(super) fn plain(value: &str) -> bool {
     !value.trim().is_empty()
         && value.len() <= 1024
         && !value.starts_with('-')

@@ -1,4 +1,4 @@
-const { app, clipboard, nativeImage, nativeTheme, BrowserWindow, Menu, ipcMain, dialog, shell: system } = require('electron');
+const { app, clipboard, nativeImage, nativeTheme, BrowserWindow, Menu, ipcMain, dialog, powerMonitor, shell: system } = require('electron');
 const { join, basename, dirname, relative, isAbsolute, sep } = require('node:path');
 const { realpathSync, readFileSync, chmodSync, existsSync, statSync } = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -338,6 +338,41 @@ function createWorkspace(root, initial = {}) {
   listen('look', (id) => sessions?.look({ pane: id }));
   win.on('focus', () => sessions?.look({ watched: true }));
   win.on('blur', () => sessions?.look({ watched: false }));
+  // How long each place was in front, for a project that asks for it. Kept by the project, not here.
+  let place, since;
+  const glances = new Map();
+  let asked = false;
+  /** Tells what has passed until now, and goes on counting unless the person is away. */
+  function told(until = Date.now(), away = false) {
+    // A glance is not told, but still counts for the place it was at.
+    const from = place && since ? since - (glances.get(place.key) ?? 0) : until;
+    if (place && since && until - from < 10000) glances.set(place.key, Math.max(0, until - from));
+    else if (place && since) {
+      glances.delete(place.key);
+      const { key, ...what } = place;
+      execute(cli, ['workspace', 'record', JSON.stringify({ ...what, from: new Date(from).toISOString(), to: new Date(until).toISOString() })],
+        { cwd, windowsHide: true, timeout: 6000 }).catch(() => {});
+    }
+    since = away ? undefined : until;
+  }
+  listen('at', (next) => {
+    asked = true;
+    told(undefined, !win.isFocused());
+    place = next && { view: String(next.view), id: String(next.id), title: String(next.title).slice(0, 200) };
+    if (place) place.key = JSON.stringify([place.view, place.id]);
+  });
+  win.on('focus', () => (since = Date.now()));
+  win.on('blur', () => asked && told(undefined, true));
+  const counting = setInterval(() => {
+    if (!asked) return;
+    const idle = powerMonitor.getSystemIdleTime();
+    if (idle >= 180) {
+      if (since) told(Math.max(since, Date.now() - idle * 1000), true);
+    } else if (!since && win.isFocused()) since = Date.now();
+    // What follows the last touch counts once there is another.
+    else if (since && Date.now() - since > 300000) told(Math.max(since, Date.now() - idle * 1000));
+  }, 15000);
+  win.on('closed', () => clearInterval(counting));
   // Of the web only: a terminal shows text from anywhere, and other kinds start programs.
   listen('link', (url) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url) && URL.canParse(url)) void system.openExternal(url);
@@ -356,9 +391,18 @@ function createWorkspace(root, initial = {}) {
     const items = labels.map((label, place) => ({ label, place })).filter(({ label }, i, all) =>
       label !== null || (i > 0 && all[i - 1].label !== null && all.slice(i).some((next) => next.label !== null)));
     return new Promise((resolve) => {
-      Menu.buildFromTemplate(items.map(({ label, place }) =>
-        label === null ? { type: 'separator' } : { label: label.replaceAll('&', '&&'), click: () => resolve(place) },
-      )).popup({
+      const template = [];
+      for (const { label, place } of items) {
+        const entry = (text) => ({ label: text.replaceAll('&', '&&'), click: () => resolve(place) });
+        if (label === null) template.push({ type: 'separator' });
+        else if (Array.isArray(label)) {
+          // [menu, label]: those of one menu stand after each other.
+          const last = template.at(-1);
+          if (last?.submenu && last.label === label[0]) last.submenu.push(entry(label[1]));
+          else template.push({ label: label[0], submenu: [entry(label[1])] });
+        } else template.push(entry(label));
+      }
+      Menu.buildFromTemplate(template).popup({
         window: win,
         ...(point && { x: Math.round(point.x), y: Math.round(point.y) }),
         // Told before the choice is.
@@ -382,6 +426,7 @@ function createWorkspace(root, initial = {}) {
   });
   invoke('browser', preview.act);
   win.on('close', (event) => {
+    if (asked) told(undefined, true);
     event.preventDefault();
     if (closing || (direct && clients.size && !confirmStop('all window sessions'))) return;
     closing = true;

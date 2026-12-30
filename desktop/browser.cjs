@@ -1,4 +1,4 @@
-const { WebContentsView, session } = require('electron');
+const { WebContentsView, session, shell } = require('electron');
 const { randomUUID } = require('node:crypto');
 
 function allowed(value) {
@@ -13,7 +13,7 @@ function allowed(value) {
 }
 
 function browser(win, notify, page = false) {
-  let view, rect, profile;
+  let view, rect, profile, origin;
   function layout(next) {
     if (!next || ![next.x, next.y, next.width, next.height].every(Number.isSafeInteger)) return;
     rect = next;
@@ -41,8 +41,11 @@ function browser(win, notify, page = false) {
     // The page gets an ephemeral profile and never receives the shell preload.
     if (!profile) {
       profile = session.fromPartition('preview-' + randomUUID(), { cache: false });
-      profile.setPermissionRequestHandler((_wc, _permission, done) => done(false));
-      profile.setPermissionCheckHandler(() => false);
+      // A page of the project may put text on the clipboard, and nothing else.
+      const may = (permission, from) =>
+        page && permission === 'clipboard-sanitized-write' && URL.canParse(from) && new URL(from).origin === origin;
+      profile.setPermissionRequestHandler((_wc, permission, done, { requestingUrl }) => done(may(permission, requestingUrl)));
+      profile.setPermissionCheckHandler((_wc, permission, from) => may(permission, from));
       profile.on('will-download', (e) => e.preventDefault());
     }
     view = new WebContentsView({
@@ -57,12 +60,22 @@ function browser(win, notify, page = false) {
       },
     });
     const wc = view.webContents;
-    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    // A link out of the project's own page goes to the browser of the person.
+    const outside = (url) => {
+      if (page && allowed(url) && url.startsWith('https:')) void shell.openExternal(url).catch(() => {});
+    };
+    wc.setWindowOpenHandler(({ url }) => {
+      outside(url);
+      return { action: 'deny' };
+    });
     wc.on('will-navigate', (event) => {
-      if (!allowed(event.url)) event.preventDefault();
+      if (page && event.isMainFrame && new URL(event.url).origin !== origin) {
+        event.preventDefault();
+        outside(event.url);
+      } else if (!allowed(event.url)) event.preventDefault();
     });
     wc.on('will-redirect', (event) => {
-      if (event.isMainFrame && !allowed(event.url)) event.preventDefault();
+      if (event.isMainFrame && (!allowed(event.url) || (page && new URL(event.url).origin !== origin))) event.preventDefault();
     });
     const update = () => {
       if (view?.webContents !== wc || wc.isDestroyed()) return;
@@ -77,7 +90,11 @@ function browser(win, notify, page = false) {
     };
     for (const event of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading'])
       wc.on(event, update);
+    let tries = 0;
+    wc.on('did-finish-load', () => (tries = 0));
     wc.on('did-fail-load', (_e, code, desc, _url, main) => {
+      // Its server may only just be starting.
+      if (page && main && code !== -3 && tries++ < 5) setTimeout(() => !wc.isDestroyed() && wc.reload(), 1000);
       if (main && code !== -3 && view?.webContents === wc) notify({ type: 'error', text: desc });
     });
     win.contentView.addChildView(view);
@@ -89,6 +106,7 @@ function browser(win, notify, page = false) {
     if (action === 'close') return close();
     if (action === 'go') {
       if (typeof url !== 'string' || !allowed(url)) throw Error('Enter an HTTPS or local HTTP address.');
+      if (page) origin = new URL(url).origin;
       const wc = view?.webContents ?? create();
       wc.loadURL(url).catch(() => {}); // did-fail-load reports top-level errors.
       return;

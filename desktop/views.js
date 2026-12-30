@@ -40,6 +40,10 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     fresh;
   /** The row whose terminals or page are in front. Empty for the project itself. */
   let here = '';
+  /** The row or project that was in front beside the lists. */
+  let beside = '';
+  let actionsOf = {};
+  let counts = false;
   function record(item, rev, context) {
     if (!item.name || !priority.includes(item.state)) return;
     const prior = sessions.get(item.name);
@@ -130,11 +134,25 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     if (waiting && [...sessionPanes()].some((p) => p.name === waiting.name)) return visit(waiting.name);
     enterSpace(at ? key : '');
   }
+  let told;
+  /** What is in front, for a project that keeps account of it. */
+  function tellPlace() {
+    if (!counts || !api.at) return;
+    const at = here && find(here);
+    // Not read yet.
+    if (here && !at) return;
+    const place = at ? { view: at.name, id: at.row.id, title: at.row.title } : { view: '', id: '', title: '' };
+    const next = JSON.stringify(place);
+    if (next === told) return;
+    told = next;
+    api.at(place);
+  }
   function schedule() {
     if (!frame) frame = requestAnimationFrame(draw);
   }
   function draw() {
     frame = 0;
+    tellPlace();
     const tabs = new Map();
     for (const p of sessionPanes()) {
       const s = sessions.get(p.name);
@@ -166,18 +184,46 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
           marks.replaceChildren(...new Set(live).values().map(icon));
         }
       }
+      if (group.hasAttribute('data-icon')) {
+        const open = group.querySelector('.place');
+        if (count) open.dataset.state = 'blocked';
+        else delete open.dataset.state;
+        if (items.some(({ row }) => keyOf(name, row.id) === here)) open.setAttribute('aria-current', 'true');
+        else open.removeAttribute('aria-current');
+        continue;
+      }
       const waiting = group.querySelector('summary b');
       waiting.textContent = count || '';
       waiting.title = count + ' waiting';
     }
     const own = ofProject();
     const home = $('home');
-    if (here) home.removeAttribute('aria-current');
-    else home.setAttribute('aria-current', 'true');
-    home.querySelector('span').textContent = own.length || '';
-    badge(home.querySelector('small'), shown(strongest(own.flatMap((name) => sessions.get(name) ?? [])) ?? {}));
+    const lists = $('lists');
+    const page = wide(here);
+    for (const [button, current] of [[home, !here], [lists, here && !page]])
+      if (current) button.setAttribute('aria-current', 'true');
+      else button.removeAttribute('aria-current');
+    const tell = (button, list) => {
+      const state = shown(strongest(list) ?? { state: 'idle' });
+      if (words[state]) button.dataset.state = state;
+      else delete button.dataset.state;
+    };
+    tell(home, own.flatMap((name) => sessions.get(name) ?? []));
+    // Told on the list itself while that is on screen.
+    const rowSessions = [...sessions.values()].filter((s) => s.rowId);
+    tell(lists, page || document.body.classList.contains('folded') ? rowSessions : []);
     changed();
   }
+  /** What can be copied, told as it is copied. */
+  const copies = (row) =>
+    row.copy?.length
+      ? row.copy.map(({ title, text }) => ({ under: 'Copy', label: title + ':  ' + text.slice(0, 70), go: () => api.copy(text) }))
+      : row.page ? [] : [{ label: 'Copy ' + row.id, go: () => api.copy(row.id) }];
+  const choose = async (entries, point) =>
+    entries[await api.menu(entries.map(({ label, under }) => (under ? [under, label] : label ?? null)), point)]?.go();
+  /** A page of the project itself, which has no use for the lists beside it. */
+  const wide = (key) => [...rows].some(([group, { name, items }]) =>
+    group.hasAttribute('data-icon') && items.some(({ row }) => keyOf(name, row.id) === key));
   async function menuOf(view, row, point) {
     const entries = [
       ...offers(view, row).map(({ title, runs, go }) => ({ label: runs ? 'Go to ' + title : title, go })),
@@ -185,13 +231,13 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       {},
       ...(row.links ?? []).map(({ title, url }) => ({ label: title, go: () => api.link(url) })),
       ...(row.cwd ? [{ label: 'Open folder', go: () => api.folder(row.cwd).catch(fail) }] : []),
-      ...(row.page ? [] : [{ label: 'Copy ' + row.id, go: () => api.copy(row.id) }]),
+      ...copies(row),
       {},
       ...row.actions
         .filter((action) => action.menu)
         .map((action) => ({ label: action.title, go: () => begin(view, row, action) })),
     ];
-    entries[await api.menu(entries.map(({ label }) => label ?? null), point)]?.go();
+    return choose(entries, point);
   }
   function addView(name, view, actions, needed) {
     const group = element('details');
@@ -204,7 +250,22 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     reload.setAttribute('aria-label', reload.title);
     const error = element('p', 'Could not be read. Check the project command.');
     error.hidden = true;
-    group.append(heading, list, error, reload);
+    group.append(heading, list, error);
+    if (view.icon) {
+      group.dataset.icon = view.icon;
+      group.toggleAttribute('data-last', view.icon === 'settings');
+      const open = element('button', null, 'place');
+      open.append(icon(view.icon), element('span', view.title));
+      open.onclick = async () => {
+        // Reading it is also what starts the server of its page again.
+        await load();
+        const row = rows.get(group)?.items[0]?.row;
+        if (row) return enter(keyOf(name, row.id)).catch(fail);
+        fail(Error(view.title + ' could not be read. Check the project command.'));
+      };
+      group.append(open);
+      list.hidden = true;
+    } else group.append(reload);
     if (view.add) {
       const add = element('button', null, 'add');
       add.append(icon('plus'));
@@ -215,19 +276,10 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       group.append(add);
     }
     loaders.set(group, load);
-    /** A view that is one row of its own name is a place, not a list. It stands below. */
-    function settle(alone) {
-      group.toggleAttribute('data-alone', alone);
-      const parent = $(alone ? 'places' : 'views');
-      if (group.parentElement === parent) return;
-      if (alone) parent.prepend(group);
-      else parent.append(group);
-      localStorage.setItem('alone:' + name, alone ? '1' : '');
-    }
-    settle(!!localStorage.getItem('alone:' + name));
+    $(view.icon ? 'places' : 'views').append(group);
     const interval = (view.refreshSeconds || 0) * 1000;
     // One that is kept fresh is there to be looked at.
-    group.open = interval > 0;
+    group.open = interval > 0 || !!view.icon;
     let timer, due, pending = false;
     function resume() {
       if (interval) clearTimeout(timer);
@@ -277,7 +329,6 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
           fragment.append(card);
           items.push({ row, tag, card, marks });
         }
-        settle(items.length === 1 && items[0].row.title === view.title);
         if (!items.length) fragment.append(element('p', 'None yet'));
         needed = items.some(({ row }) => row.needs);
         error.hidden = true;
@@ -296,7 +347,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
         schedule();
       } catch {
         if (!rows.has(group)) list.replaceChildren();
-        error.hidden = false;
+        error.hidden = !!view.icon;
       } finally {
         reload.disabled = false;
         if (!group.isConnected) return;
@@ -324,6 +375,12 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     if (interval || needed) return load();
   }
   $('home').onclick = () => enter('').catch(fail);
+  $('lists').onclick = () => {
+    if (here && !wide(here)) return;
+    const all = [...rows].filter(([group]) => !group.hasAttribute('data-icon'));
+    const [name, row] = all.flatMap(([, { name, items }]) => items.map(({ row }) => [name, row]))[0] ?? [];
+    enter(find(beside) ? beside : row ? keyOf(name, row.id) : '').catch(fail);
+  };
   window.addEventListener('focus', () => {
     const current = sessions.get(selected);
     if (current) {
@@ -331,9 +388,13 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       schedule();
     }
   });
+  /** The view an action adds a row to. */
+  const adds = (run) =>
+    actionsOf[run]?.adds ?? Object.entries(JSON.parse(config || '[{}]')[0]).find(([, { add }]) => add === run)?.[0];
   let first;
   return {
     enter,
+    adds,
     /** When every view that is kept fresh has been read once. */
     get read() {
       return first;
@@ -343,7 +404,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     },
     /** What a view adds rows with has ended well: go to what it made. */
     added(run) {
-      const view = Object.entries(JSON.parse(config)).find(([, { add }]) => add === run)?.[0];
+      const view = adds(run);
       if (view) fresh = { name: view, until: Date.now() + 15000 };
       return !!view;
     },
@@ -354,7 +415,8 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
           {
             place: true,
             label: [row.title, row.id !== row.title && !row.page && row.id].filter(Boolean).join(' · '),
-            kind: group.hasAttribute('data-alone') ? 'Open' : group.firstElementChild.firstChild.data,
+            last: group.hasAttribute('data-icon'),
+            kind: group.hasAttribute('data-icon') ? 'Open' : group.firstElementChild.firstChild.data,
             go() {
               group.open = true;
               enter(keyOf(name, row.id)).catch(fail);
@@ -370,10 +432,12 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
           })),
         ]),
       );
-      all.push({ place: true, label: 'Project folder', kind: 'Open', go: () => enter('').catch(fail) });
-      return all;
+      all.push({ place: true, last: true, label: 'Terminals', kind: 'Open', go: () => enter('').catch(fail) });
+      return all.sort((a, b) => !!a.last - !!b.last);
     },
     placed: ofRows,
+    wide,
+    copy: (row, point) => choose(copies(row).map(({ label, go }) => ({ label, go })), point),
     stateOf: (name) => sessions.get(name)?.state ?? 'unknown',
     /** What is known of the row in front. Nothing for the project itself. */
     about() {
@@ -383,6 +447,8 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     /** Told what is in front: a pane, or the overview of a row or of the project. */
     at(key, pane) {
       here = key;
+      if (key && !wide(key)) beside = key;
+      tellPlace();
       selected = pane?.name;
       const current = sessions.get(selected);
       if (current) current.seen = true;
@@ -400,10 +466,12 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     },
     update(data, rev) {
       terminals = new Set(data.terminals);
+      actionsOf = data.actions;
+      counts = !!data.app?.activity;
       const known = new Set([...terminals, ...(data.sessions || []).map((s) => s.name)]);
       for (const [name, s] of sessions) if (!known.has(name) && s.rev <= rev) sessions.delete(name);
       for (const item of data.sessions || []) record(item, rev);
-      const next = JSON.stringify(data.views || {});
+      const next = JSON.stringify([data.views || {}, data.viewOrder]);
       if (next !== config) {
         config = next;
         const needed = new Set();
@@ -415,8 +483,13 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
         }
         rows.clear();
         loaders.clear();
+        // As the project wrote them.
+        const views = (data.viewOrder ?? []).map((name) => [name, data.views[name]]);
+        const list = views.find(([, { icon }]) => !icon)?.[1];
+        $('lists').hidden = !list;
+        $('lists').lastElementChild.textContent = $('lists').title = list?.title ?? '';
         first = Promise.all(
-          Object.entries(data.views || {}).map(([name, view]) => addView(name, view, data.actions, needed.has(name))),
+          views.map(([name, view]) => addView(name, view, data.actions, needed.has(name))),
         );
       }
       schedule();

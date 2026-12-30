@@ -51,7 +51,7 @@ function layout() {
 }
 function resize(width) {
   desiredWidth = width;
-  const max = innerWidth - document.querySelector('aside').offsetWidth - 350;
+  const max = innerWidth - $('apps').offsetWidth - document.querySelector('aside').offsetWidth - 350;
   document.body.style.setProperty('--right', Math.min(max, Math.max(310, width ?? innerWidth * 0.32)) + 'px');
 }
 const mac = navigator.platform.startsWith('Mac');
@@ -236,6 +236,14 @@ function drawOverview() {
     button.onclick = () => api.folder(cwd).catch(fail);
     ways.append(button);
   }
+  if (row && !row.page && api.copy) {
+    const button = make('button', 'Copy…', 'link');
+    button.onclick = () => {
+      const { left, bottom } = button.getBoundingClientRect();
+      rail.copy(row, { x: left, y: bottom + 4 }).catch(fail);
+    };
+    ways.append(button);
+  }
   if (ways.childElementCount) body.append(ways);
   page.replaceChildren(body);
 }
@@ -310,7 +318,7 @@ async function start(name, context) {
   let inputs;
   if (task.inputs?.length) {
     if (!api.view) throw Error('Use Electron or the CLI for actions with inputs.');
-    inputs = await ask(task.description, task.inputs);
+    inputs = await ask([task.description, task.row && context?.rowId].filter(Boolean).join(' '), task.inputs);
     layout();
     if (!inputs) return;
   }
@@ -374,15 +382,15 @@ function renderActions({ panels, actions, terminals, layouts }) {
 function applyBrand({ app, initial, project }) {
   document.title = app?.title ?? project + ' · UTH';
   if (app) {
-    const header = document.querySelector('#rail header');
     const label = document.createElement('strong');
     label.textContent = label.title = app.title;
-    const logo = initial.logo ? new Image(22, 22) : header.querySelector('svg');
     if (initial.logo) {
+      const logo = new Image(26, 26);
       logo.alt = '';
       logo.src = initial.logo;
+      $('logo').replaceChildren(logo);
     }
-    header.replaceChildren(logo, label);
+    document.querySelector('#rail header').replaceChildren(label);
     $('project').hidden = true;
   }
 }
@@ -586,15 +594,18 @@ async function load() {
     again: ({ name, context, inputs }) =>
       (/^shell(-\d+)?$/.test(name) ? shell(undefined, context) : openPane(name, 'open', undefined, context, inputs)).catch(fail),
     onFocus(pane) {
+      document.body.classList.toggle('paged', !!rail?.wide(spaceOf(pane)));
       rail?.focus(pane);
       remember(spaceOf(pane));
     },
     onOverview(key) {
+      document.body.classList.remove('paged');
       rail?.at(key);
       remember(key);
       drawOverview();
     },
-    onEnd: ({ name }) => !!rail?.added(name),
+    adds: ({ name, context }) => !!rail?.adds(context?.run ?? name),
+    onEnd: ({ name, context }) => !!rail?.added(context?.run ?? name),
   });
   if (data.initial.url) await go(data.initial.url).catch(fail);
   const { session, layout: layoutName } = data.initial;

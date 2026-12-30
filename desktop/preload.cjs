@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('workspace', {
   link: (url) => ipc.send('link', url),
   menu: (labels, point) => ipc.invoke('menu', labels, point),
   folder: (path) => ipc.invoke('folder', path),
+  at: (place) => ipc.send('at', place),
   copy: (text) => ipc.send('copy', text),
   browser: (action, url) => ipc.invoke('browser', action, url),
   page: (id, url) => ipc.send('page', id, url),

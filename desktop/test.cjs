@@ -35,7 +35,7 @@ module.exports = async function checkRows({ root, js, until, wc, active, menu, h
   await until(() => js("document.querySelector('#overview h1')?.textContent === 'Created'"));
   assert.equal(await js("document.querySelector('#overview .needs').textContent"), 'Review <output>');
   assert.deepEqual(await js("[...document.querySelectorAll('.start button')].map((b) => b.textContent)"), ['Run', 'Shell']);
-  assert.deepEqual(await menu(first), ['Run', 'New shell', 'separator', 'Open folder', 'Copy TV-1']);
+  assert.deepEqual(await menu(first), ['Run', 'New shell', 'separator', 'Open folder', 'Copy Key:  TV-1', 'Copy Link:  https://example.com/TV-1']);
   await menu(first, 'Run');
   await until(active);
   const shown = "[...document.querySelectorAll('.tab-button')].filter((tab) => !tab.hidden).length";
@@ -76,6 +76,17 @@ module.exports = async function checkRows({ root, js, until, wc, active, menu, h
     await js("document.querySelector('.start button').click()");
     await until(active);
   }
+  // A tool of the project is a place of its own, without the lists beside it.
+  const tool = "document.querySelector('#places .place')";
+  await until(() => js(tool + ".dataset.state === 'blocked'"));
+  assert.equal(await js("document.querySelectorAll('#views details').length"), 2);
+  await js(tool + '.click()');
+  await until(() => js("document.body.classList.contains('paged')"));
+  assert.equal(await js("document.querySelector('aside').offsetWidth"), 0);
+  assert(await js(tool + ".hasAttribute('aria-current')"));
+  await js("document.getElementById('lists').click()");
+  await until(() => js("!document.body.classList.contains('paged') && document.querySelector('#views article').hasAttribute('aria-current')"));
+  await until(active);
   const before = await js(`import('./renderer.js').then(({term}) => {
     term.focus();
     window.inputBefore = document.activeElement;
@@ -107,10 +118,7 @@ module.exports = async function checkRows({ root, js, until, wc, active, menu, h
   writeFileSync(more, JSON.stringify({ rows: [{ id: 'other', title: 'More', needs: 'Read' }] }));
   await js("document.querySelector('#views details:last-child summary').click()");
   await until(() => js("document.querySelector('#views details:last-child div').textContent === 'Loading…'"));
-  // One row that is named as its view is a place, and stands below.
-  await until(() => js("document.querySelector('#places article .needs')?.textContent === 'Read'"));
-  assert.equal(await js("document.querySelectorAll('#views details').length"), 1);
-  await js("document.querySelector('#places details').open = false");
+  await until(() => js("document.querySelector('#views details:last-child .needs')?.textContent === 'Read'"));
   writeFileSync(more, JSON.stringify({ rows: [] }));
   await js(`Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     document.dispatchEvent(new Event('visibilitychange')); delete document.hidden`);

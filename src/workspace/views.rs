@@ -33,6 +33,19 @@ pub(super) struct View {
     /// The action that adds a row.
     #[serde(skip_serializing_if = "Option::is_none")]
     add: Option<String>,
+    /// Makes it a place of its own beside the lists. Its first row is what opens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon: Option<Icon>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Icon {
+    Book,
+    Chart,
+    Clock,
+    Rocket,
+    Settings,
 }
 
 impl View {
@@ -92,6 +105,16 @@ struct Row {
     /// Where else it is found.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     links: Vec<Link>,
+    /// What can be copied of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    copy: Vec<Text>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Text {
+    title: String,
+    text: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -249,6 +272,8 @@ pub(super) fn read(dir: &Path, project: &Manifest, name: &str) -> Result<Output>
         );
         ensure!(
             row.facts.len() <= 32
+                && row.copy.len() <= 12
+                && row.copy.iter().all(|c| !c.title.trim().is_empty())
                 && row.links.len() <= 8
                 && row.facts.iter().filter_map(|f| f.url.as_deref()).all(web)
                 && row
@@ -319,6 +344,12 @@ pub(super) fn task(
         .context("Unknown workspace action")?;
     if row.cwd.is_some() {
         task.cwd = row.cwd;
+    }
+    if task.argv.iter().any(|arg| arg.contains("{row}")) {
+        ensure!(super::inputs::plain(id), "Row ID cannot be an argument");
+        for arg in &mut task.argv {
+            *arg = arg.replace("{row}", id);
+        }
     }
     Ok((button.session, task))
 }

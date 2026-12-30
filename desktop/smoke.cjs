@@ -72,6 +72,11 @@ async function run() {
           title: 'More',
           argv: ['node', '-e', "process.stdout.write(require('fs').readFileSync('more.json'))"],
         },
+        tool: {
+          title: 'Tool',
+          icon: 'clock',
+          argv: ['node', '-e', 'console.log(process.argv[1])', JSON.stringify({ rows: [{ id: 'tool', title: 'Tool', page: url + 'tool', needs: 'Look' }] })],
+        },
       },
       $panels: [{ title: 'Build <local>', actions: ['watch', 'check'] }],
       create: {
@@ -106,6 +111,7 @@ async function run() {
         detail: '<img src=x>',
         needs: 'Review <output>',
         cwd: 'app folder',
+        copy: [{ title: 'Key', text: 'TV-1' }, { title: 'Link', text: 'https://example.com/TV-1' }],
         actions: [{ title: 'Run', run: 'extra' }],
       },
       { id: 'local', title: 'Local page', page: url + 'item' },
@@ -147,8 +153,8 @@ async function run() {
   // What the person takes from a menu of the system.
   Menu.buildFromTemplate = (items) => ({
     popup({ callback }) {
-      offered = items.map(({ label, type }) => label ?? type);
-      items.find(({ label }) => label && label === choice)?.click();
+      offered = items.flatMap(({ label, type, submenu }) => submenu?.map((one) => label + ' ' + one.label) ?? label ?? type);
+      items.flatMap((item) => item.submenu ?? item).find(({ label }) => label && label === choice)?.click();
       callback();
     },
   });
@@ -186,7 +192,7 @@ async function run() {
     return Array.from({length:t.rows},(_,i)=>b.getLine(i+b.length-t.rows)?.translateToString(true)).join('\\n')
   })`);
   if (preset) {
-    await until(() => js("document.querySelector('#rail header img')?.naturalWidth > 0"));
+    await until(() => js("document.querySelector('#logo img')?.naturalWidth > 0"));
     assert.equal(await js("document.querySelector('#rail header').textContent"), brand.title);
     await until(() => win.getTitle() === brand.title);
   } else {
@@ -286,6 +292,14 @@ async function run() {
   await until(() => local.webContents.executeJavaScript("document.body?.innerText === 'Preview ready'"));
   assert.notEqual(local.webContents.session, page.session);
   assert.equal(await local.webContents.executeJavaScript('typeof window.workspace+typeof window.require'), 'undefinedundefined');
+  const { shell } = require('electron');
+  const outside = [];
+  shell.openExternal = async (address) => outside.push(address);
+  const copying = "window.open('https://example.com/a');window.open('http://127.0.0.1/a');navigator.permissions.query({name:'clipboard-write'}).then((p)=>p.state)";
+  assert.equal(await local.webContents.executeJavaScript(copying), 'granted');
+  assert.equal(await page.executeJavaScript(copying), 'denied');
+  await until(() => outside.length);
+  assert.deepEqual(outside, ['https://example.com/a']);
   assert.equal(await js("document.querySelector('.tab-button.current').title"), 'Local page');
   assert(win.contentView.children[0].getVisible());
   assert.equal(local.getBounds().width, await js("Math.floor(document.getElementById('terminal').getBoundingClientRect().width)"));
@@ -460,6 +474,12 @@ async function run() {
   assert(await js("document.querySelector('#views details').open && document.querySelector('#views details:last-child > p').hidden"));
   await until(() => js("document.querySelector('#views strong')?.textContent === '<b>Item</b>'"));
   assert.equal(await js("document.querySelectorAll('#views img,#views article b').length"), 0);
+  const covers = [];
+  wc.on('console-message', ({ message }) => message.startsWith('cover:') && covers.push(message.slice(6)));
+  await js(`new MutationObserver(() => {
+    const cover = document.querySelector('.cover p');
+    if (cover) console.log('cover:' + cover.textContent);
+  }).observe(document.getElementById('terminal'), { childList: true, subtree: true })`);
   await js("document.querySelector('#views details > button:last-child').click()");
   await js("document.querySelector('#ask form').requestSubmit()");
   assert(await js("document.getElementById('ask').open"), 'an empty answer must not be taken');
@@ -471,6 +491,7 @@ async function run() {
     await until(async () => (await focused('create')) && (await read()).includes('Press Enter'));
     await js("import('./panes.js').then(m=>workspace.input(m.active.id,'\\r'))");
   }
+  if (hosted) await until(() => covers.includes('Create…'));
   await until(() => js("document.querySelector('#views strong')?.textContent === 'Created'"));
   assert.equal(readFileSync(join(root, 'made'), 'utf8'), 'K 1,b,two  spaces');
   await until(() => js("!document.querySelector('.tab-button[data-name=create]')"));
