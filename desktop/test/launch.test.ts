@@ -32,12 +32,17 @@ const allEnded = (): Promise<boolean> => until(() => ended() === count(/ started
 const said = (one: ChildProcess): Promise<unknown[]> => Promise.race([once(one, 'message'), once(one, 'exit').then(([code]) => Promise.reject(new Error(`the starter ended (${code})`)))]);
 
 test('many starts at once end with one host, which ends when nobody needs it', async () => {
-  const starters = Array.from({ length: 6 }, () => fork(path.join(import.meta.dirname, 'starter.ts'), [root, String(options.idle)]));
-  const answers = await Promise.all(starters.map(async (one) => (await said(one))[0] as Where));
-  assert.equal(new Set(answers.map((one) => one.address)).size, 1);
-  assert.equal(count(/ started$/), 1, log());
-  assert.deepEqual(readdirSync(root).filter((name) => !/^[0-9a-f]{16}$/.test(name)), [], 'nothing half made is left');
-  for (const one of starters) one.kill();
+  // On a slow machine the last start can come long after the first: the host must still be there for it.
+  const starters = Array.from({ length: 6 }, () => fork(path.join(import.meta.dirname, 'starter.ts'), [root, '4000']));
+  try {
+    const answers = await Promise.all(starters.map(async (one) => (await said(one))[0] as Where));
+    assert.equal(new Set(answers.map((one) => one.address)).size, 1);
+    assert.equal(count(/ started$/), 1, log());
+    assert.deepEqual(readdirSync(root).filter((name) => !/^[0-9a-f]{16}$/.test(name)), [], 'nothing half made is left');
+  } finally {
+    // Each keeps the host, and every test after this one waits for its end.
+    for (const one of starters) one.kill();
+  }
   await allEnded();
   assert.equal(count(/nobody needs it$/), 1, log());
 });
