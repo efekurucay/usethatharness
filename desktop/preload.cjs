@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('workspace', {
   look: (id) => ipc.send('look', id),
   link: (url) => ipc.send('link', url),
   browser: (action, url) => ipc.invoke('browser', action, url),
-  layout: (rect) => ipc.send('layout', rect),
+  page: (id, url) => ipc.send('page', id, url),
+  layout: (rect, id, main) => ipc.send('layout', rect, id, main),
   listen: (callback) => ipc.on('workspace-event', (_, message) => callback(message)),
 });

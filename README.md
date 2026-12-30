@@ -231,6 +231,10 @@ The command has five seconds to print one JSON object up to 256 KiB. The rendere
 }] }
 ```
 
+The first read displays **Loading…**. Later refreshes keep the last successful rows visible.
+
+Set an optional `page` to a local HTTP address on `127.0.0.1`, `localhost` or `[::1]` without credentials. Selecting the row opens an isolated tab above the terminals. Select it again to return without reloading, or close it with the pane close button. The side browser remains independent. Page addresses can contain keys. Keep them out of row labels and logs. Layouts save only terminals.
+
 Set `needs` to nonblank text up to 256 UTF-8 bytes without control characters. **Needs you** counts these rows alongside terminal alerts. Select the title to reveal the row or use its first action directly. Omit `needs` or remove the row in the next response to clear the entry. When the window becomes visible again, it rechecks untimed views with outstanding requests, even if collapsed. The window keeps no history. Use `refreshSeconds` for discovery on a fresh launch.
 
 Inspect the interval with `uth --json workspace list` and rows with `uth --json workspace view items`. UTH adds a stable `session` name per (view, row ID, action). Launch with `uth workspace run claude --view items --row TV-1` or use `open` for tmux. Launch rechecks the row and named manifest action. A supplied row cwd overrides the action cwd and must resolve inside the project.

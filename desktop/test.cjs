@@ -65,6 +65,7 @@ module.exports = async function checkNeeds({ root, js, until, wc, active }) {
   const more = join(root, 'more.json');
   writeFileSync(more, JSON.stringify({ rows: [{ id: 'other', title: 'More', needs: 'Read' }] }));
   await js("document.querySelector('#views details:last-child summary').click()");
+  await until(() => js("document.querySelector('#views details:last-child div').textContent === 'Loading…'"));
   await until(() => js("document.querySelector('#attention article small')?.textContent === 'Read'"));
   assert.equal(await js("document.querySelectorAll('#attention article button').length"), 1);
   await js("document.querySelector('#views details:last-child').open = false");

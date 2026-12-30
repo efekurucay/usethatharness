@@ -7,6 +7,7 @@ import {
   focus,
   term,
   fitVisible,
+  openPage,
   openPane,
   setup,
 } from './panes.js';
@@ -28,13 +29,16 @@ function layout() {
   frame = requestAnimationFrame(() => {
     frame = 0;
     fitVisible();
-    const { x, y, width, height } = $('preview').getBoundingClientRect();
-    api.layout({
-      x: Math.round(x),
-      y: Math.round(y),
-      width: dragging || document.querySelector('dialog[open]') ? 0 : Math.floor(width),
-      height: Math.floor(height),
-    });
+    const rect = (id) => {
+      const { x, y, width, height } = $(id).getBoundingClientRect();
+      return {
+        x: Math.round(x),
+        y: Math.round(y),
+        width: dragging || document.querySelector('dialog[open]') ? 0 : Math.floor(width),
+        height: Math.floor(height),
+      };
+    };
+    api.layout(rect('preview'), active?.page, rect('terminal'));
   });
 }
 function resize(width) {
@@ -108,6 +112,8 @@ split.onkeydown = (e) => {
   if (['ArrowRight', 'ArrowLeft'].includes(e.key))
     resize($('preview').offsetWidth + (e.key === 'ArrowRight' ? -24 : 24));
 };
+for (const dialog of document.querySelectorAll('dialog'))
+  new MutationObserver(layout).observe(dialog, { attributeFilter: ['open'] });
 const observer = new ResizeObserver(layout);
 observer.observe($('terminal'));
 observer.observe($('preview'));
@@ -438,7 +444,7 @@ query.onkeydown = (e) => {
 async function load() {
   if (api.view) {
     const module = await import('./views.js');
-    rail = module.createRail({ api, openPane, start, sessionPanes, focus, fail, refresh });
+    rail = module.createRail({ api, openPage, openPane, start, sessionPanes, focus, fail, refresh });
   }
   // Only the first list reply carries the requested layout and session.
   let starting = true, sessionsChanged = false;

@@ -74,6 +74,12 @@ struct Row {
         skip_serializing_if = "Option::is_none"
     )]
     needs: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    page: Option<String>,
     #[serde(default)]
     state: Option<State>,
     #[serde(default)]
@@ -102,9 +108,56 @@ struct Button {
     session: String,
 }
 
+fn local_page(value: &str) -> bool {
+    let Some((scheme, rest)) = value.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    scheme.eq_ignore_ascii_case("http")
+        && !value.contains(['\\', ' '])
+        && !value.chars().any(char::is_control)
+        && reqwest::Url::parse(value).is_ok_and(|url| {
+            let host = url.host_str().unwrap_or_default();
+            matches!(host, "localhost" | "127.0.0.1" | "[::1]")
+                && authority
+                    .get(..host.len())
+                    .is_some_and(|h| h.eq_ignore_ascii_case(host))
+                && (authority.len() == host.len()
+                    || authority[host.len()..]
+                        .strip_prefix(':')
+                        .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
+        })
+}
+
+#[test]
+fn pages_require_literal_loopback_http() {
+    for value in [
+        "http://localhost",
+        "http://127.0.0.1:3000/a?b=c",
+        "http://[::1]/",
+    ] {
+        assert!(local_page(value));
+    }
+    for value in [
+        "https://localhost",
+        "http://user@localhost",
+        "http://localhost@outside.test",
+        "http://127.1",
+        "http://localhost.example",
+        "http://[::1]:99999",
+        "file:///a",
+        "http://localhost\\@outside.test",
+    ] {
+        assert!(!local_page(value));
+    }
+}
+
 async fn query(dir: &Path, view: &View) -> Result<Output> {
     const LIMIT: u64 = 256 * 1024;
-    let mut child = tokio::process::Command::from(super::program(&view.argv[0]))
+    let mut command = tokio::process::Command::from(super::program(&view.argv[0]));
+    #[cfg(windows)]
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    let mut child = command
         .args(&view.argv[1..])
         .current_dir(dir)
         .stdin(Stdio::null())
@@ -141,6 +194,10 @@ pub(super) fn read(dir: &Path, project: &Manifest, name: &str) -> Result<Output>
                 && ids.insert(&row.id)
                 && !row.title.trim().is_empty(),
             "Invalid or duplicate view row"
+        );
+        ensure!(
+            row.page.as_deref().is_none_or(local_page),
+            "Invalid view row page"
         );
         if let Some(text) = &row.needs {
             ensure!(

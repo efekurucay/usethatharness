@@ -5,7 +5,7 @@ const { pathToFileURL } = require('node:url');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const pty = require('node-pty');
-const { browser } = require('./browser.cjs');
+const { browser, allowed } = require('./browser.cjs');
 const execute = promisify(execFile);
 // In the Windows package uth.exe is beside the folder of the app, and Node.js for the terminal host in it.
 const packaged = app.isPackaged && process.platform === 'win32';
@@ -78,6 +78,7 @@ function createWorkspace(root, initial = {}) {
   const notify = (data) => {
     if (!wc.isDestroyed()) wc.send('workspace-event', data);
   };
+  const pages = new Map();
   const preview = browser(win, notify);
   const invoke = (key, fn) =>
     ipcMain.handle(key, (e, ...args) => {
@@ -128,6 +129,8 @@ function createWorkspace(root, initial = {}) {
   function detachAll() {
     for (const id of clients.keys()) detach(id);
     sessions?.leave();
+    for (const page of pages.values()) page.close();
+    pages.clear();
     preview.close();
   }
   invoke('project', async () => {
@@ -173,7 +176,10 @@ function createWorkspace(root, initial = {}) {
   });
   invoke('view', (name) => {
     if (!valid(name)) throw Error('Invalid view');
-    return call('view', name);
+    // A failed command can carry private page addresses in its captured output.
+    return call('view', name).catch(() => {
+      throw Error('Project view unavailable');
+    });
   });
   invoke('verify', async (name, layout) => {
     if (!valid(name)) throw Error('Invalid action');
@@ -327,7 +333,20 @@ function createWorkspace(root, initial = {}) {
   listen('link', (url) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url) && URL.canParse(url)) void system.openExternal(url);
   });
-  listen('layout', preview.layout);
+  listen('page', (id, url) => {
+    if (!url) {
+      pages.get(id)?.close();
+      pages.delete(id);
+    } else if (!pages.has(id) && /^http:\/\//i.test(url) && allowed(url)) {
+      const page = browser(win, () => {}, true);
+      pages.set(id, page);
+      page.act('go', url);
+    }
+  });
+  listen('layout', (side, id, rect) => {
+    preview.layout(side);
+    for (const [key, page] of pages) page.layout({ ...rect, width: key === id ? rect.width : 0 });
+  });
   invoke('browser', preview.act);
   win.on('close', (event) => {
     event.preventDefault();

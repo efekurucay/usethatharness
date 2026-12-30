@@ -107,6 +107,7 @@ async function run() {
         cwd: 'app folder',
         actions: [{ title: 'Run', run: 'extra' }],
       },
+      { id: 'local', title: 'Local page', page: url + 'item' },
       ...Array.from({ length: 30 }, (_, i) => ({ id: String(i), title: 'Build ' + i })),
     ],
   }));
@@ -266,6 +267,28 @@ async function run() {
   await until(() => win.contentView.children[0].getVisible());
   assert.equal(win.contentView.children[0].webContents, page);
   assert.equal(probes, 3);
+  const selectPage = "document.querySelector('#views article[data-id=local] .title').click()";
+  await until(() => js("!!document.querySelector('#views article[data-id=local]')"));
+  await js(selectPage);
+  await until(() => win.contentView.children[1]?.getVisible());
+  const local = win.contentView.children[1];
+  await until(() => local.webContents.executeJavaScript("document.body?.innerText === 'Preview ready'"));
+  assert.notEqual(local.webContents.session, page.session);
+  assert.equal(await local.webContents.executeJavaScript('typeof window.workspace+typeof window.require'), 'undefinedundefined');
+  assert.equal(await js("document.querySelector('.tab-button.current').title"), 'Local page');
+  assert(win.contentView.children[0].getVisible());
+  assert.equal(local.getBounds().width, await js("Math.floor(document.getElementById('terminal').getBoundingClientRect().width)"));
+  assert(await js("import('./panes.js').then(m => m.snapshot().panes.every(p => p.name !== 'Local page'))"));
+  await local.webContents.executeJavaScript('window.marker = 1');
+  await js("document.getElementById('ask').showModal()");
+  await until(() => !local.getVisible());
+  await js("document.getElementById('ask').close();document.querySelector('.tab-button').click()");
+  await until(() => !local.getVisible() && win.contentView.children[0].getVisible());
+  await js(selectPage);
+  await until(() => local.getVisible());
+  assert.equal(await local.webContents.executeJavaScript('window.marker'), 1);
+  await js("document.getElementById('dismiss').click()");
+  await until(() => !local.webContents || local.webContents.isDestroyed());
   let picked = false;
   dialog.showOpenDialog = async () => {
     picked = true;

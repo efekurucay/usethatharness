@@ -20,7 +20,7 @@ function badge(node, state = 'unknown', message = '') {
   node.textContent = state;
 }
 
-export function createRail({ api, openPane, start, sessionPanes, focus, fail, refresh }) {
+export function createRail({ api, openPage, openPane, start, sessionPanes, focus, fail, refresh }) {
   const sessions = new Map();
   let version = 0,
     selected,
@@ -124,7 +124,8 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail, re
         show.append(element('strong', row.title), element('small', row.needs));
         show.onclick = () => {
           group.open = true;
-          choose(group, card);
+          if (row.page) card.querySelector('.title').click();
+          else choose(group, card);
           card.scrollIntoView({ block: 'nearest' });
         };
         entry.append(show);
@@ -247,6 +248,7 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail, re
       }
       pending = false;
       reload.disabled = true;
+      if (!rows.has(group)) list.replaceChildren(element('p', 'Loading…'));
       try {
         const result = await api.view(name);
         if (!group.isConnected) return;
@@ -262,7 +264,10 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail, re
           const tag = element('small');
           show.append(element('strong', row.title), tag);
           if (row.detail) show.append(element('span', row.detail));
-          show.onclick = () => choose(group, card.hasAttribute('aria-current') ? null : card);
+          show.onclick = () => {
+            choose(group, !row.page && card.hasAttribute('aria-current') ? null : card);
+            if (row.page) openPage(name, row);
+          };
           const open = element('div');
           const begin = element('div');
           begin.className = 'start';
@@ -285,6 +290,7 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail, re
         rows.set(group, { name, items });
         schedule();
       } catch {
+        if (!rows.has(group)) list.replaceChildren();
         error.hidden = false;
       } finally {
         reload.disabled = false;
@@ -332,7 +338,8 @@ export function createRail({ api, openPane, start, sessionPanes, focus, fail, re
             kind: group.firstElementChild.textContent,
             go() {
               group.open = true;
-              choose(group, card);
+              if (row.page) card.querySelector('.title').click();
+              else choose(group, card);
               card.scrollIntoView({ block: 'nearest' });
             },
           },

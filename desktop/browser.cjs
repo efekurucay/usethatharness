@@ -12,15 +12,15 @@ function allowed(value) {
   );
 }
 
-function browser(win, notify) {
+function browser(win, notify, page = false) {
   let view, rect, profile;
   function layout(next) {
     if (!next || ![next.x, next.y, next.width, next.height].every(Number.isSafeInteger)) return;
     rect = next;
     if (!view) return;
     const [width, height] = win.getContentSize();
-    const x = Math.max(320, rect.x),
-      y = Math.max(48, rect.y);
+    const x = Math.max(page ? 0 : 320, rect.x),
+      y = Math.max(page ? 44 : 48, rect.y);
     view.setVisible(rect.width > 0 && rect.height > 0);
     if (!rect.width || !rect.height) return;
     view.setBounds({
@@ -66,6 +66,7 @@ function browser(win, notify) {
     });
     const update = () => {
       if (view?.webContents !== wc || wc.isDestroyed()) return;
+      if (page) return;
       notify({
         type: 'navigation',
         url: wc.getURL(),
@@ -80,6 +81,7 @@ function browser(win, notify) {
       if (main && code !== -3 && view?.webContents === wc) notify({ type: 'error', text: desc });
     });
     win.contentView.addChildView(view);
+    view.setVisible(false);
     layout(rect);
     return wc;
   }

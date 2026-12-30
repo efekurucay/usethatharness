@@ -2,6 +2,22 @@ import { createTerminal, resize } from './term.js';
 const api = window.workspace;
 const $ = (id) => document.getElementById(id);
 const host = $('terminal');
+const pages = new Map();
+export function openPage(view, row) {
+  const page = JSON.stringify([view, row.id]);
+  let pane = pages.get(page);
+  if (!pane) {
+    const tab = newTab();
+    tab.root.dataset.page = '';
+    const el = element('div', 'page');
+    tab.root.append(el);
+    pane = { page, tab, el };
+    pages.set(page, pane);
+    api.page(page, row.page);
+  }
+  pane.name = row.title;
+  focus(pane);
+}
 const panes = new Map();
 export let active;
 export let term;
@@ -41,10 +57,10 @@ export function focus(pane, keyboard = true) {
   pane.el.classList.add('focused');
   for (const row of document.querySelectorAll('.row'))
     row.classList.toggle('active', row.dataset.name === pane.name && !pane.done);
-  report(pane.done ? 'Exit ' + pane.code : source());
+  report(pane.page ? '' : pane.done ? 'Exit ' + pane.code : source());
   if (hosted && pane.id) api.look(pane.id);
   layout();
-  if (keyboard) term.focus();
+  if (keyboard) term?.focus();
   onFocus(pane);
 }
 export const source = () => (hosted ? 'Goes on without this window' : direct ? 'Ends with this window' : 'tmux');
@@ -89,7 +105,7 @@ export function finishedPanes() {
   return new Map([...panes.values()].filter((p) => p.done && (direct || hosted)).map((p) => [p.name, p]));
 }
 export function snapshot(browser) {
-  if (pending || !active || panes.size > 8) throw Error('Save a layout with 1–8 connected panes.');
+  if (pending || !panes.size || panes.size > 8) throw Error('Save a layout with 1–8 connected panes.');
   const steps = [];
   const byElement = new Map([...panes.values()].map((p) => [p.el, p]));
   let selected;
@@ -113,10 +129,12 @@ export function snapshot(browser) {
       });
     }
   }
-  for (const tab of host.children) visit(tab.firstElementChild, { place: 'tab' });
+  for (const tab of host.children) {
+    if (!tab.hasAttribute('data-page')) visit(tab.firstElementChild, { place: 'tab' });
+  }
   if (new Set(steps.map((p) => p.name)).size !== steps.length)
     throw Error('Close duplicate terminal names before saving.');
-  return { panes: steps, focus: selected, browser };
+  return { panes: steps, focus: selected ?? 0, browser };
 }
 let pending;
 let turn = Promise.resolve();
@@ -129,7 +147,7 @@ export function openPane(...what) {
 async function open(name, mode, direction, context, inputs) {
   const existing = [...panes.values()].find((p) => p.name === name && !p.done);
   if (existing) return focus(existing);
-  const target = direction && active;
+  const target = direction && !active?.page && active;
   if (target && (direction === 'right' ? target.el.clientWidth < 320 : target.el.clientHeight < 160)) {
     throw Error('Expand the terminal before splitting.');
   }
@@ -175,7 +193,10 @@ async function open(name, mode, direction, context, inputs) {
 }
 function remove(pane) {
   const { el, tab } = pane;
-  panes.delete(pane.id);
+  if (pane.page) {
+    api.page(pane.page);
+    pages.delete(pane.page);
+  } else panes.delete(pane.id);
   pane.term?.dispose();
   tab.root.classList.remove('zoom');
   let next;
@@ -188,7 +209,7 @@ function remove(pane) {
     parent.replaceWith(other);
     next = [...panes.values()].find((p) => other.contains(p.el));
   }
-  next ??= [...panes.values()].at(-1);
+  next ??= [...panes.values()].at(-1) ?? [...pages.values()].at(-1);
   if (next) focus(next);
   else {
     active = term = null;
@@ -198,6 +219,7 @@ function remove(pane) {
 async function closePane() {
   if (!active || pending) return;
   const pane = active;
+  if (pane.page) return remove(pane);
   if (await api.remove(pane.id)) {
     remove(pane);
     await refresh();
@@ -206,6 +228,7 @@ async function closePane() {
 function cycle(tabs, step) {
   if (!active || pending) return;
   const list = tabs ? [...$('tabs').children] : [...active.tab.root.querySelectorAll('.pane')];
+  if (!list.length) return;
   const index = list.indexOf(tabs ? active.tab.button : active.el);
   const next = list[(index + step + list.length) % list.length];
   if (tabs) next.click();
