@@ -3,7 +3,7 @@ import { clean } from './term.js';
 const $ = (id) => document.getElementById(id);
 const priority = ['unknown', 'idle', 'working', 'done', 'error', 'blocked'];
 const words = { working: 'Working', blocked: 'Needs you', done: 'Finished', error: 'Failed' };
-const agents = { claude: 'Claude', codex: 'Codex' };
+export const agents = { claude: 'Claude', codex: 'Codex' };
 export function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text != null) node.textContent = text;
@@ -107,6 +107,8 @@ function rowList(group, heading, list, key) {
   toggle.hidden = true;
   const count = element('span');
   heading.append(count);
+  // The heading makes way for a tab when there are several lists.
+  const anchor = () => (heading.checkVisibility() ? heading : group.tab ?? heading);
   const line = element('div', null, 'filters');
   const query = element('input');
   query.placeholder = 'Filter…';
@@ -160,6 +162,7 @@ function rowList(group, heading, list, key) {
     }
     const active = !!(choices.size || needle);
     count.textContent = active ? found + ' of ' + total : '';
+    if (group.tab) group.tab.firstElementChild.textContent = count.textContent || total || '';
     toggle.hidden = !(active || tagged || total > 8);
     if (toggle.hidden) expand(false);
     clear.hidden = !active;
@@ -205,7 +208,7 @@ function rowList(group, heading, list, key) {
         chip.setAttribute('aria-label', 'Remove ' + label);
         chip.onclick = () => {
           select(title, text, false);
-          (toggle.hidden ? heading : line.hidden ? toggle : query).focus();
+          (toggle.hidden ? anchor() : line.hidden ? toggle : query).focus();
         };
         chips.append(chip);
       }
@@ -219,7 +222,7 @@ function rowList(group, heading, list, key) {
     save();
     showChoices();
     filter();
-    (toggle.hidden ? heading : line.hidden ? toggle : query).focus();
+    (toggle.hidden ? anchor() : line.hidden ? toggle : query).focus();
   };
   function facets(items) {
     tones.clear();
@@ -315,7 +318,7 @@ function rowList(group, heading, list, key) {
     if (restore) {
       const target = focused === reset ? reset : id ? items.find(({ row }) => row.id === id)?.card.firstChild
         : sections.find(({ title }) => title === focused.firstChild?.textContent)?.button;
-      (target ?? heading).focus({ preventScroll: true });
+      (target ?? anchor()).focus({ preventScroll: true });
     }
     scroll.scrollTop = top;
   };
@@ -407,7 +410,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       .map((action) => {
         const mark = action.page ? null : markOf(action.run);
         const many = !!actionsOf[action.run]?.many;
-        return { title: many && agents[mark] && busy.has(mark) ? 'New ' + action.title : action.title, mark, many, runs: !many && terminals.has(action.session), go: () => begin(view, row, action) };
+        return { title: many && agents[mark] && busy.has(mark) ? 'New ' + action.title : action.title, mark, many, agent: agents[mark], text: action.text, at: action.at, runs: !many && terminals.has(action.session), go: () => begin(view, row, action) };
       })
       // To go on with the last conversation is not for one that is open.
       .filter(({ mark, many, runs }) => many || runs || !agents[mark] || !busy.has(mark));
@@ -423,6 +426,20 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     return [...sessions.values()].filter((s) => names.has(base(s.name)) || (s.view === view && s.rowId === row.id));
   };
   let root, names = {};
+  /** Several lists stand behind a tab each, so that one is read at a time. */
+  const tabs = $('list-tabs');
+  const lists = () => [...rows.keys(), ...loaders.keys()].filter((group, i, all) => all.indexOf(group) === i && !group.hasAttribute('data-icon'));
+  function showList(name) {
+    const all = lists();
+    const chosen = all.find((group) => group.dataset.view === name) ?? all[0];
+    tabs.hidden = all.length < 2;
+    $('views').classList.toggle('tabbed', !tabs.hidden);
+    for (const group of all) {
+      group.hidden = !tabs.hidden && group !== chosen;
+      if (!tabs.hidden) group.open = group === chosen;
+      group.tab?.setAttribute('aria-selected', String(group === chosen));
+    }
+  }
   const titles = new Map();
   /** What a terminal is called: as the person named it, or by what runs, counted among those beside it. */
   function title(name, context) {
@@ -450,7 +467,9 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
   const live = (name, context) => {
     const s = sessions.get(name);
     const state = s && shown(s);
-    return { name, context, mark: markOf(context?.run ?? name), title: title(name, context), state, message: s?.message,
+    const mark = markOf(context?.run ?? name);
+    return { name, context, mark, agent: agents[mark], title: title(name, context), state, message: s?.message,
+      pane: () => [...sessionPanes()].find((p) => p.name === name && !p.done),
       go: () => visit(name, context)?.catch?.(fail) };
   };
   /** What runs in a row: its actions, and the shells opened beside them. */
@@ -585,6 +604,9 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
         else open.removeAttribute('aria-current');
         continue;
       }
+      group.tab.toggleAttribute('data-waits', count > 0);
+      group.tab.title = [group.tab.firstChild.data, count && count + ' waiting', 'click again to refresh'].filter(Boolean).join(', ');
+      group.tab.ariaDescription = count ? count + ' waiting' : '';
       const waiting = group.querySelector('summary b');
       waiting.textContent = count || '';
       waiting.title = count + ' waiting';
@@ -711,6 +733,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
   }
   function addView(name, view, actions, needed, root) {
     const group = element('details');
+    group.dataset.view = name;
     const heading = element('summary', view.title);
     heading.append(element('b'));
     const list = element('div', null, 'rows');
@@ -743,7 +766,18 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       }
       group.append(open, list);
       list.hidden = true;
-    } else group.append(reload);
+    } else {
+      group.append(reload);
+      const tab = group.tab = element('button', view.title);
+      tab.setAttribute('role', 'tab');
+      tab.append(element('span'));
+      tab.onclick = () => {
+        if (tab.ariaSelected === 'true') return load();
+        localStorage.setItem('list:' + root, name);
+        showList(name);
+      };
+      tabs.append(tab);
+    }
     const render = !view.icon && rowList(group, heading, list, JSON.stringify(['view', root, name]));
     if (view.add) {
       const add = element('button', null, 'add');
@@ -796,7 +830,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
           const tag = element('small');
           const marks = element('i');
           const detail = element('span', row.detail);
-          labelStatus(detail, row.status);
+          if (row.status?.text !== row.group) labelStatus(detail, row.status);
           const now = element('div', null, 'now');
           now.append(marks, tag);
           show.append(element('strong', row.title), detail, now);
@@ -868,7 +902,8 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       document.removeEventListener('visibilitychange', resume);
       window.removeEventListener('focus', resume);
     });
-    if (interval || needed) return load();
+    if (!view.icon) showList(localStorage.getItem('list:' + root));
+    if (interval || needed || (group.open && !group.hidden && !view.icon)) return load();
   }
   let rendered;
   const alerts = $('notifications');
@@ -972,6 +1007,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
             last: group.hasAttribute('data-icon'),
             kind: group.hasAttribute('data-icon') ? 'Open' : group.firstElementChild.firstChild.data,
             go() {
+              if (group.hidden) showList(name);
               group.open = true;
               enter(keyOf(name, row.id)).catch(fail);
               card.scrollIntoView({ block: 'nearest' });
@@ -1009,6 +1045,10 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     },
     /** Told what is in front: a pane, or the overview of a row or of the project. */
     at(key, pane) {
+      if (key !== here && key && !wide(key)) {
+        const at = find(key);
+        if (at?.group.hidden) showList(at.name);
+      }
       here = key;
       if (key && !wide(key)) beside = key;
       tellPlace();
@@ -1054,6 +1094,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
         }
         rows.clear();
         loaders.clear();
+        tabs.replaceChildren();
         // As the project wrote them.
         const views = (data.viewOrder ?? []).map((name) => [name, data.views[name]]);
         const list = views.find(([, { icon }]) => !icon)?.[1];

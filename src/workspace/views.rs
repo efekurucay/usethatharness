@@ -285,6 +285,12 @@ struct Button {
         skip_serializing_if = "Option::is_none"
     )]
     page: Option<String>,
+    /// What it goes on with, told on its card.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    /// When that was, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    at: Option<u64>,
     /// Kept in the menu of the row.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     menu: bool,
@@ -508,6 +514,10 @@ pub(super) fn read(dir: &Path, project: &Manifest, name: &str) -> Result<Output>
         let mut actions = BTreeSet::new();
         for button in &mut row.actions {
             ensure!(!button.title.trim().is_empty(), "Empty view action title");
+            ensure!(
+                button.text.as_ref().is_none_or(|s| plain(s, 256)),
+                "Invalid view action text"
+            );
             if let Some(page) = &button.page {
                 ensure!(
                     button.run.is_none()

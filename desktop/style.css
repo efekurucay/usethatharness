@@ -460,6 +460,63 @@ output {
   color: var(--wrong);
 }
 
+/* One list at a time */
+#list-tabs {
+  display: flex;
+  gap: 2px;
+  height: 30px;
+  margin: 12px 0 6px;
+  padding-right: 60px;
+}
+#list-tabs[hidden] {
+  display: none;
+}
+#list-tabs button {
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  gap: 6px;
+  color: var(--muted);
+  font-weight: 500;
+}
+#list-tabs button[aria-selected='true'] {
+  background: var(--chosen);
+  color: var(--text);
+}
+#list-tabs span {
+  font-size: 11.5px;
+  opacity: 0.75;
+}
+#list-tabs [data-waits]:not([aria-selected='true'])::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--waits);
+}
+#views {
+  position: relative;
+}
+#views.tabbed details {
+  position: static;
+}
+#views.tabbed summary {
+  display: none;
+}
+#views.tabbed details > button {
+  top: -35px;
+}
+#views.tabbed details:has(> .add) > button.filter {
+  right: 28px;
+}
+#views.tabbed details:not(:has(> .add)) > button.filter {
+  right: 0;
+}
+/* The tab reads its list again. */
+#views.tabbed details > button:not(.add, .filter) {
+  display: none;
+}
+
 /* Rows of the project. Choosing one shows its terminals or its page. */
 #views details {
   position: relative;
@@ -573,22 +630,35 @@ output {
 }
 .fold {
   width: 100%;
-  margin-top: 5px;
+  margin-top: 10px;
+  padding: 0 10px;
   justify-content: start;
   gap: 7px;
   white-space: nowrap;
+}
+.rows > .fold:first-child {
+  margin-top: 0;
 }
 .fold span:first-child, .chips span, .facets button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.fold::before {
-  content: '›';
-  font-size: 15px;
+.fold::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  margin-left: auto;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
 }
-.fold[aria-expanded=true]::before {
-  transform: rotate(90deg);
+.fold[aria-expanded=true]::after {
+  opacity: 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.fold:is(:hover, :focus-visible)::after {
+  opacity: 1;
 }
 .fold .needs {
   margin-left: auto;
@@ -618,8 +688,8 @@ aside article {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
-  gap: 4px 10px;
-  padding: 9px 10px;
+  gap: 3px 10px;
+  padding: 8px 10px;
   border-radius: 7px;
   text-align: left;
 }
@@ -685,6 +755,20 @@ aside article {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 11px;
+}
+/* In the list the words tell the status, without a box for each */
+.title .status {
+  display: inline;
+  padding: 0;
+  margin-right: 0;
+  background: none;
+  font-weight: 500;
+  vertical-align: baseline;
+}
+.title .status::after {
+  content: '·';
+  margin: 0 5px;
+  color: var(--muted);
 }
 .title .parts > span {
   display: inline-flex;
@@ -970,10 +1054,12 @@ aside article {
 }
 .columns {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 26px;
 }
 .columns > div {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 22px;
   min-width: 0;
@@ -1011,35 +1097,123 @@ aside article {
 .head > .send {
   margin-left: auto;
 }
-.sessions {
+/* What runs, a card each */
+.grid {
   display: grid;
-  gap: 4px;
+  grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
+  gap: 10px;
 }
-.sessions .head {
-  margin: 0;
-}
-.session {
+.agent {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   justify-content: flex-start;
-  height: 40px;
-  padding: 0 12px;
-  border-radius: 8px;
+  gap: 7px;
+  min-width: 0;
+  height: 158px;
+  padding: 12px 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
   background: light-dark(var(--chrome), var(--raised));
+  text-align: left;
   user-select: none;
 }
-.session strong {
-  color: var(--text);
-  font-weight: 500;
+button.agent:hover:not(:disabled) {
+  border-color: var(--edge);
+  background: var(--chosen);
 }
-.session span {
+.agent[data-state='blocked'] {
+  border-color: var(--waits);
+}
+/* The state is told by the label. */
+.agent[data-state]::before {
+  content: none;
+}
+.who {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+.who .icon {
+  width: 16px;
+  height: 16px;
+}
+.who strong {
   flex: 1;
   overflow: hidden;
-  color: var(--muted);
-  font-size: 12px;
-  text-align: left;
+  color: var(--text);
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sessions + .start {
+.agent p {
+  flex: none;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin: 0;
+  overflow: hidden;
+  color: var(--soft);
+  font-size: 12.5px;
+  white-space: normal;
+}
+.agent pre {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font: 11px/1.5 var(--code-font, 'Cascadia Mono', Consolas, monospace);
+  white-space: pre;
+  mask-image: linear-gradient(transparent, #000 45%), linear-gradient(90deg, #000 85%, transparent);
+  mask-composite: intersect;
+}
+.agent.past,
+.agent.new {
+  background: none;
+}
+.agent.past p {
+  -webkit-line-clamp: 4;
+}
+.agent.past > span {
+  margin-top: auto;
+  color: var(--accent);
+  font-weight: 500;
+}
+.agent.new {
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border-style: dashed;
+}
+.agent.new strong {
+  color: var(--muted);
+  font-weight: 500;
+}
+.agent.new .start {
+  justify-content: center;
+}
+.head > .start {
+  margin-left: auto;
+}
+.head > .start button {
+  height: 28px;
+  padding: 0 10px 0 7px;
+  gap: 5px;
+}
+.head > .start .icon:first-child {
+  width: 12px;
+  height: 12px;
+  color: var(--muted);
+}
+.terminals .agent {
+  height: 118px;
+}
+.columns > div > .start {
   margin-top: -14px;
 }
 .start {

@@ -17,7 +17,7 @@ import {
 } from './panes.js';
 import { ask, confirmAction } from './ask.js';
 import { terminalStyle } from './term.js';
-import { createRail, markOf } from './views.js';
+import { agents, createRail, markOf } from './views.js';
 import { createOverview } from './overview.js';
 const api = window.workspace;
 const $ = (id) => document.getElementById(id);
@@ -165,6 +165,8 @@ function choices() {
       .map(([name, { description }]) => ({
         title: description,
         mark: markOf(name),
+        agent: agents[markOf(name)],
+        many: data.actions[name].many,
         runs: !data.actions[name].many && live.has(name),
         go: () => (data.actions[name].many && rail ? rail.open(name) : live.has(name) ? openPane(name, 'attach') : start(name)).catch(fail),
       }));

@@ -18,16 +18,82 @@ function card(className, title, about) {
   return section;
 }
 
-function sessions(live) {
-  const section = card('sessions', 'Sessions');
-  for (const { title, mark: run, state, message, go } of live) {
-    const button = element('button', null, 'session');
-    const now = element('small');
-    badge(now, state, message, state === 'idle' ? 'Idle' : undefined);
-    button.append(icon(run), element('strong', title), element('span', message), now);
-    button.onclick = go;
-    section.append(button);
+/** The last lines a program wrote, without the frame it draws and the prompt under them. */
+function peek(term, agent) {
+  const { active } = term.buffer;
+  const lines = [];
+  for (let i = active.baseY; i < active.baseY + term.rows; i++) lines.push(active.getLine(i)?.translateToString(true) ?? '');
+  const prompt = !agent ? -1 : lines.findLastIndex((line) => /^[\s│┃|]*[›❯>](\s|$)/.test(line));
+  return (prompt > 0 ? lines.slice(0, prompt) : lines)
+    .map((line) => line.replace(/^[\s│┃]+|[\s│┃]+$/g, ''))
+    .filter((line) => /[\p{L}\p{N}]/u.test(line))
+    .slice(-5).join('\n');
+}
+function ago(at) {
+  const minutes = Math.max(0, Math.round((Date.now() - at) / 60000));
+  if (minutes < 60) return minutes < 1 ? 'just now' : minutes + ' min ago';
+  if (minutes < 1440) return Math.round(minutes / 60) + ' h ago';
+  return new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
+const top = (mark, title, now) => {
+  const line = element('div', null, 'who');
+  line.append(icon(mark), element('strong', title), now);
+  return line;
+};
+/** One that runs: how it stands, what it works on and what it last wrote. */
+function liveCard({ title, mark: run, agent, state, message, go, pane }) {
+  const node = element('button', null, 'agent');
+  const now = element('small');
+  if (state) node.dataset.state = state;
+  badge(now, state, message, state === 'idle' || state === 'unknown' || !state ? (agent ? 'Open' : 'Running') : undefined);
+  now.hidden = false;
+  const about = element('p');
+  const screen = element('pre');
+  node.append(top(run, title, now), about, screen);
+  node.look = () => {
+    const term = pane()?.term;
+    const said = message || (agent && term?.said?.replace(/^[^\p{L}\p{N}]+/u, '')) || '';
+    if (about.textContent !== said) about.textContent = said;
+    about.hidden = !said;
+    const text = term ? peek(term, agent) : '';
+    if (screen.textContent !== text) screen.textContent = text;
+  };
+  node.look();
+  node.onclick = go;
+  return node;
+}
+/** The last conversation, to go on with. */
+function pastCard({ title, mark: run, agent, text, at, go }) {
+  const node = element('button', null, 'agent past');
+  const when = element('small');
+  node.look = () => {
+    const text = at ? ago(at) : '';
+    if (when.textContent !== text) when.textContent = text;
+  };
+  node.look();
+  node.append(top(run, agent, when), element('p', text || 'Last conversation'), element('span', title.replace(' ' + agent, '')));
+  node.onclick = go;
+  return node;
+}
+/** Starts one more. An agent with a single way to start needs only its name. */
+function newAgents(list, any) {
+  const line = starts(list.map((one) => ({ ...one, title: list.filter(({ agent }) => agent === one.agent).length > 1 ? one.title : one.agent })));
+  if (any) {
+    for (const button of line.children) {
+      button.title = 'New ' + button.textContent;
+      button.prepend(icon('plus'));
+    }
+    return line;
   }
+  const empty = element('div', null, 'agent new');
+  empty.append(element('strong', 'No agent works here yet'), line);
+  return empty;
+}
+function others(live) {
+  const section = card('terminals', 'Terminals');
+  const grid = element('div', null, 'grid');
+  grid.append(...live.map(liveCard));
+  section.append(grid);
   return section;
 }
 
@@ -163,6 +229,10 @@ export function createOverview({ fail, again }) {
     drawn.clear();
     again();
   }, () => {});
+  // What they write shows while it is written.
+  setInterval(() => {
+    if (!page.hidden && !document.hidden) for (const node of page.querySelectorAll('.agent')) node.look?.();
+  }, 1000);
   let shown;
   return function draw({ key, title, about, row, live, list, sender, copy }) {
     const { cwd, facts: known = [], links = [], needs } = row ?? {};
@@ -213,22 +283,46 @@ export function createOverview({ fail, again }) {
       node.append(text, ways);
       return node;
     });
+    const place = (parent, nodes) => {
+      const next = nodes.filter(Boolean);
+      if (parent.childNodes.length !== next.length || next.some((node, i) => node !== parent.childNodes[i])) parent.replaceChildren(...next);
+    };
+    const plain = ({ go, pane, context, ...one }) => one;
+    // When a conversation was last written changes while it runs, and only its own card tells it.
+    const actions = row?.actions.map(({ text, at, ...action }) => action);
+    const [mine, rest] = [true, false].map((is) => [live, list].map((all) => all.filter(({ agent }) => !!agent === is)));
+    const past = mine[1].filter(({ text, at }) => text || at);
+    const fresh = mine[1].filter((one) => !past.includes(one));
+    const any = mine[0].length || past.length;
+    const agents = keep('agents', (any || fresh.length) && true, () => {
+      const section = card('agents', 'Agents');
+      section.append(element('div', null, 'grid'));
+      return section;
+    });
+    if (agents) {
+      const [head, grid] = agents.children;
+      const more = keep('fresh', fresh.length && [fresh.map(plain), actions, !!any], () => newAgents(fresh, any));
+      const cards = keep('cards', any && [mine[0].map(plain), past.map(plain), actions], () => {
+        const node = element('div');
+        node.append(...mine[0].map(liveCard), ...past.map(pastCard));
+        return node;
+      });
+      place(head, [head.firstChild, any && more]);
+      place(grid, any ? (cards.all ??= [...cards.children]) : [more]);
+    }
     const work = [
-      keep('sessions', live.length && live.map(({ go, context, ...one }) => one), () => sessions(live)),
-      keep('start', list.length && [list.map(({ title, mark }) => [title, mark]), row?.actions], () => starts(list)),
+      agents,
+      keep('terminals', rest[0].length && rest[0].map(plain), () => others(rest[0])),
+      keep('start', rest[1].length && [rest[1].map(plain), actions], () => starts(rest[1])),
     ];
     const said = [
-      row && keep('notes', row.notes?.items.length && [row.notes, !!markdown, live.map(({ name, title }) => [name, title]), row.actions], () => notes(key, row.notes, sender)),
+      row && keep('notes', row.notes?.items.length && [row.notes, !!markdown, live.map(({ name, title }) => [name, title]), actions], () => notes(key, row.notes, sender)),
     ];
     const details = keep('facts', known.length && known, () => facts(known, 'Details'));
     const side = [row?.parts && keep('parts', row.parts, () => parts(row.parts)), details];
     const beside = !!row?.parts;
     const body = page.firstChild;
     body.classList.toggle('split', beside);
-    const place = (parent, nodes) => {
-      const next = nodes.filter(Boolean);
-      if (parent.childNodes.length !== next.length || next.some((node, i) => node !== parent.childNodes[i])) parent.replaceChildren(...next);
-    };
     const columns = keep('columns', true, () => {
       const node = element('div', null, 'columns');
       node.append(element('div'), element('div', null, 'side'), element('div'));

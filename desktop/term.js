@@ -109,5 +109,7 @@ export function createTerminal({ place, input, link, answered }) {
     },
     { capture: true },
   );
+  // What the program calls what it does.
+  terminal.onTitleChange((title) => (terminal.said = title));
   return { terminal, fit };
 }

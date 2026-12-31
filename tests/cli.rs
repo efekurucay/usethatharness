@@ -2686,6 +2686,7 @@ fn workspace_view_checks_parts_and_notes() {
 
     let view = ["workspace", "view", "items"];
     let good = serde_json::json!({"id":"a","title":"A",
+        "actions":[{"title":"Go on","run":"agent","text":"Improve the search","at":1798706244000u64}],
         "parts":{"title":"Repositories","text":"1 of 1","steps":["Pushed","Merged"],"items":[
             {"title":"api","text":"Merged","tone":"done","step":2,"note":"1 file","url":"https://example.com/1"}]},
         "notes":{"title":"Review","intro":"Check\nthese","items":[
@@ -2699,8 +2700,12 @@ fn workspace_view_checks_parts_and_notes() {
     let read = c.call(&view)["rows"][0].clone();
     assert_eq!(read["parts"], good["parts"]);
     assert_eq!(read["notes"], good["notes"]);
+    assert_eq!(read["actions"][0]["text"], "Improve the search");
+    assert_eq!(read["actions"][0]["at"], 1798706244000u64);
     let note = &good["notes"]["items"][0];
     for (at, bad) in [
+        ("/actions/0/text", "a\nb".into()),
+        ("/actions/0/at", (-1).into()),
         ("/parts", Value::Null),
         ("/parts/items", serde_json::json!([])),
         ("/parts/steps", serde_json::json!(vec!["x"; 9])),

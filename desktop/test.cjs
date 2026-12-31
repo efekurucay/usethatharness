@@ -159,7 +159,7 @@ module.exports = async function checkRows({ root, js, until, wc, active, menu, h
   await js(tool + '.click()');
   await until(() => js("document.body.classList.contains('paged')"));
   assert.equal(await js("document.querySelector('aside').offsetWidth"), 0);
-  assert(await js(tool + ".hasAttribute('aria-current')"));
+  await until(() => js(tool + ".hasAttribute('aria-current')"));
   await js("document.getElementById('lists').click()");
   await until(() => js("!document.body.classList.contains('paged') && document.querySelector('#views article').hasAttribute('aria-current')"));
   await until(active);
@@ -191,7 +191,9 @@ module.exports = async function checkRows({ root, js, until, wc, active, menu, h
   assert(await js("inputBefore === document.activeElement && inputBefore.closest('#terminal') !== null"));
   const more = join(root, 'more.json');
   writeFileSync(more, JSON.stringify({ rows: [{ id: 'other', title: 'More', needs: 'Read' }] }));
-  await js("document.querySelector('#views details:last-child summary').click()");
+  assert(await js("document.querySelector('#views details:last-child').hidden"));
+  await js("document.querySelector('#list-tabs button:last-child').click()");
+  assert(await js("document.querySelector('#views details').hidden && !document.querySelector('#views details:last-child').hidden"));
   await until(() => js("document.querySelector('#views details:last-child .rows').textContent === 'Loading…'"));
   await until(() => js("document.querySelector('#views details:last-child .needs')?.textContent === 'Read'"));
   writeFileSync(more, JSON.stringify({ rows: [] }));
@@ -214,7 +216,7 @@ module.exports.agents = async function ({ root, js, until, menu }) {
     { title: 'api', text: 'Merged', tone: 'done', step: 2 }, { title: 'site', text: 'Pushed', tone: 'active', step: 1, note: '3 uncommitted', url: 'https://example.com/2' },
     { title: 'docs', text: 'No commits yet', tone: 'quiet' },
   ] };
-  writeFileSync(file, JSON.stringify({ rows: [{ id: 'N-1', title: 'With notes', cwd: 'app folder', parts, notes, actions: [{ title: 'Codex', run: 'codex' }, { title: 'Go on', run: 'resume-codex' }] }] }));
+  writeFileSync(file, JSON.stringify({ rows: [{ id: 'N-1', title: 'With notes', cwd: 'app folder', parts, notes, actions: [{ title: 'Codex', run: 'codex' }, { title: 'Go on', run: 'resume-codex', text: 'Improve the search', at: 1 }] }] }));
   await js("document.querySelector('#views details > button').click()");
   const row = "document.querySelector('#views article[data-id=N-1] .title')";
   await until(() => js("!!" + row));
@@ -227,12 +229,14 @@ module.exports.agents = async function ({ root, js, until, menu }) {
   const titles = "[...document.querySelectorAll('.tab-button:not([hidden]):not(#about)')].map((tab) => tab.textContent)";
   const connected = () => js("import('./panes.js').then((m) => !!m.active?.id && !!m.active.term.modes.bracketedPasteMode)");
   const home = () => js("document.getElementById('about').click()");
-  assert.deepEqual(await js(starts + '.map((b) => b.textContent)'), ['Codex', 'Go on', 'Shell']);
+  assert.deepEqual(await js(starts + '.map((b) => b.textContent)'), ['Codex', 'Shell']);
+  assert.equal(await js("document.querySelector('.past p').textContent"), 'Improve the search');
   await js(starts + "[0].click()");
   await until(connected);
   await home();
   // One conversation is not opened twice, but another one can be.
-  await until(async () => (await js(starts + ".map((b) => b.textContent).join()")) === 'New Codex,Shell');
+  await until(() => js("document.querySelector('.agent .who strong')?.textContent === 'Codex' && !document.querySelector('.past')"));
+  await until(() => js("document.querySelector('.agent pre').textContent === 'READY'"));
   await js(starts + "[0].click()");
   await until(async () => (await js(titles)).length === 2 && (await connected()));
   assert.deepEqual(await js(titles), ['Codex', 'Codex 2']);
@@ -244,7 +248,7 @@ module.exports.agents = async function ({ root, js, until, menu }) {
     document.querySelector('#ask form').requestSubmit(); }`);
   await until(async () => (await js(titles)).join() === 'Codex,Reviews');
   await home();
-  assert.deepEqual(await js("[...document.querySelectorAll('.session strong')].map((one) => one.textContent)"), ['Codex', 'Reviews']);
+  assert.deepEqual(await js("[...document.querySelectorAll('.agent .who strong')].map((one) => one.textContent)"), ['Codex', 'Reviews']);
   await js("document.querySelectorAll('.notes article input')[0].click()");
   await until(() => js("document.querySelector('.head .send').textContent === 'Send to agent…'"));
   assert.deepEqual(await menu("document.querySelector('.head .send button')", 'Reviews', 'click'), ['Codex', 'Reviews', 'separator', 'New Codex']);
@@ -272,6 +276,7 @@ module.exports.agents = async function ({ root, js, until, menu }) {
 module.exports.filters = async function ({ root, js, until, wc }) {
   const assert = require('node:assert/strict');
   const scope = "document.querySelector('#views details:last-child')";
+  await js("document.querySelector('#list-tabs [aria-selected=false]:last-child')?.click()");
   const run = (code) => js(`((view) => {
     const get = (q) => view.querySelector(q), all = (q) => [...view.querySelectorAll(q)];
     const input = get('.filters input'), toggle = get('.filter');
@@ -536,7 +541,7 @@ module.exports.looks = async function ({ win, root, js, until, delay }) {
   await click('#views details > button');
   await until(() => js("document.querySelectorAll('#views .status').length===7"));
   await js("document.querySelector('#rail .scroll').scrollTop=0");
-  await click('#views details:last-child summary');
+  await click('#list-tabs button:first-child');
   await click('#views .filter');
   await click('#views .facets button');
   assert.equal(await js("document.querySelectorAll('#views .values label[data-tone]').length"), 7);
