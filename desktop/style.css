@@ -349,8 +349,7 @@ small:is([data-state='blocked'], [data-state='error'], [data-state='done']) {
   overflow: auto;
   overflow-anchor: none;
   padding: 0 8px 20px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--thumb) transparent;
+  scrollbar-width: none;
 }
 #commands {
   width: 100%;
@@ -1369,6 +1368,23 @@ button.agent:hover:not(:disabled) {
   flex: none;
   color: var(--muted);
   font-size: 12px;
+}
+.bar > .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--done);
+}
+.act {
+  flex: none;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  color: var(--soft);
+  font-size: 12px;
+}
+.done > .bar > .more {
+  opacity: 0.6;
 }
 .more {
   flex: 1;

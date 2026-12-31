@@ -207,7 +207,7 @@ module.exports.agents = async function ({ root, js, until, menu }) {
   const file = join(root, 'rows.json');
   const before = readFileSync(file, 'utf8');
   const notes = { title: 'Review', intro: 'Check these', items: [
-    { id: '1', title: 'Bug', text: 'Fix `this`\n\n<img src=x>', place: 'src/deep/main.rs:4', from: 'web', url: 'https://example.com/1', status: { text: 'Major', tone: 'waiting' }, send: 'First' },
+    { id: '1', title: 'Bug', text: 'Fix `this`\n\n<img src=x>', place: 'src/deep/main.rs:4', from: 'web', url: 'https://example.com/1', status: { text: 'Major', tone: 'waiting' }, send: 'First', action: { title: 'Resolve', run: 'settle' } },
     { id: '2', title: 'Style', text: 'Rename \x1b[201~it', send: 'Second' },
   ] };
   const parts = { title: 'Repositories', text: '1 of 2 merged', steps: ['Pushed', 'Merged'], items: [
@@ -265,6 +265,28 @@ module.exports.agents = async function ({ root, js, until, menu }) {
     await js("document.querySelector('#ask form').requestSubmit()");
     await until(async () => (await js(titles)).length === left - 1);
   }
+  // A note can be dealt with here: it goes below, is not sent, and a refusal leaves it as it was.
+  const { rmSync } = require('node:fs');
+  await home();
+  writeFileSync(join(root, 'refuse'), '');
+  await js("document.querySelector('.notes .act').click()");
+  await until(() => js("document.body.innerText.includes('Not allowed') && !document.querySelector('.notes .act').disabled"));
+  assert.equal(await js("document.querySelectorAll('.notes .done').length"), 0);
+  rmSync(join(root, 'refuse'));
+  // Dealt with elsewhere, its button is out of date: the list is read again.
+  const elsewhere = JSON.parse(readFileSync(file, 'utf8'));
+  const [bug] = elsewhere.rows[0].notes.items;
+  writeFileSync(file, JSON.stringify({ rows: [{ ...elsewhere.rows[0], notes: { ...notes, items: [{ ...bug, done: true, action: undefined }, notes.items[1]] } }] }));
+  await js("document.querySelector('.notes .act').click()");
+  await until(() => js("document.querySelectorAll('.notes .done').length === 1 && document.body.innerText.includes('read again')"));
+  writeFileSync(file, JSON.stringify(elsewhere));
+  await js("document.querySelector('#views details > button').click()");
+  await until(() => js("!document.querySelector('.notes .done')"));
+  await js("document.querySelector('.notes .act').click()");
+  await until(() => js("document.querySelectorAll('.notes .done').length === 1"));
+  assert.deepEqual(await js("[...document.querySelectorAll('.notes article')].map((one) => [one.className, one.querySelector('strong').textContent, one.querySelectorAll('input').length])"), [['', 'Style', 1], ['done', 'Bug', 0]]);
+  assert.equal(await js("document.querySelector('.notes .head > span').textContent"), '1');
+  assert.equal(await js("getComputedStyle(document.querySelector('.scroll')).scrollbarWidth"), 'none');
   writeFileSync(file, before);
   await js("document.querySelector('#views details > button').click()");
   await until(() => js("!" + row));

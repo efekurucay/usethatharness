@@ -169,7 +169,7 @@ function createWorkspace(root, initial = {}, connectPreview) {
     const { stdout } = await execute(cli, ['--json', 'workspace', ...args], {
       cwd,
       windowsHide: true,
-      timeout: args[0] === 'confirm' ? 67000 : 6000,
+      timeout: ['confirm', 'note'].includes(args[0]) ? 67000 : 6000,
       maxBuffer: 524288,
     });
     return JSON.parse(stdout);
@@ -271,6 +271,10 @@ function createWorkspace(root, initial = {}, connectPreview) {
   invoke('confirm', (name, context) =>
     call('confirm', ...actionArgs(name, context)).catch(() => null),
   );
+  invoke('note', (context, id) => {
+    if (typeof id !== 'string') throw Error('Invalid note');
+    return call('note', ...actionArgs(context?.run, context), '--note=' + id).catch(() => null);
+  });
   invoke('verify', async (name, layout) => {
     if (!valid(name)) throw Error('Invalid action');
     try {

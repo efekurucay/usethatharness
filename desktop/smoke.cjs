@@ -128,6 +128,19 @@ async function run() {
           setTimeout(() => process.exit(fs.readFileSync('answer', 'utf8') === 'error' ? 7 : 0), 300);
         `],
       },
+      settle: {
+        description: 'Settle',
+        row: true,
+        argv: ['node', '-e', `
+          const fs = require('fs');
+          const data = JSON.parse(fs.readFileSync('rows.json', 'utf8'));
+          const refused = fs.existsSync('refuse');
+          const note = data.rows.find(({ id }) => id === process.argv[1]).notes.items.find(({ id }) => id === process.argv[2]);
+          note.done = !note.done;
+          if (!refused) fs.writeFileSync('rows.json', JSON.stringify(data));
+          console.log(JSON.stringify({ ok: !refused, items: [], reasons: refused ? ['Not allowed'] : [] }));
+        `, '{row}', '{note}'],
+      },
       create: {
         description: 'Create',
         argv: ['node', '-e', "require('fs').writeFileSync('made',String(process.argv.slice(1)))", '--', '{key}', '{parts}', '{type}'],

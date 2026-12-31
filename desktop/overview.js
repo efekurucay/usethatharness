@@ -147,23 +147,25 @@ function facts(list, title) {
 /** Kept while the row is on screen again and again: what is left out, and what is read in full. */
 const left = new Map();
 const opened = new Set();
-function notes(key, { title, items }, sender) {
+function notes(key, { title, items: every }, sender, act) {
+  const items = every.filter(({ done }) => !done);
   const out = left.get(key) ?? left.set(key, new Set()).get(key);
   for (const id of out) if (!items.some((one) => one.id === id)) out.delete(id);
   const chosen = () => items.filter(({ id }) => !out.has(id));
-  const section = card('notes', title, items.length);
+  const section = card('notes', title, items.length || 'All done');
   const head = section.firstChild;
   const all = element('input');
   all.type = 'checkbox';
   all.title = 'Choose all';
   all.setAttribute('aria-label', all.title);
-  head.prepend(all);
+  if (items.length) head.prepend(all);
   const boxes = [];
   let send = element('div');
   head.append(send);
   function count() {
     all.checked = !out.size;
     all.indeterminate = !!out.size && out.size < items.length;
+    if (!items.length) return;
     const next = sender(chosen);
     send.replaceWith(next);
     send = next;
@@ -174,8 +176,9 @@ function notes(key, { title, items }, sender) {
     for (const { box, id } of boxes) box.checked = !out.has(id);
     count();
   };
-  for (const { id, title, text, status, from, place, url } of items) {
-    const note = element('article');
+  for (const one of [...items, ...every.filter(({ done }) => done)]) {
+    const { id, title, text, status, from, place, url, done, action } = one;
+    const note = element('article', null, done ? 'done' : '');
     const box = element('input');
     box.type = 'checkbox';
     box.checked = !out.has(id);
@@ -185,15 +188,25 @@ function notes(key, { title, items }, sender) {
       else out.add(id);
       count();
     };
-    boxes.push({ box, id });
+    if (!done) boxes.push({ box, id });
     const more = element('button', null, 'more');
     more.title = [status?.text, title].filter(Boolean).join(': ');
     const level = element('span', status?.text, 'level');
     if (status) level.dataset.tone = status.tone;
     more.append(level, element('strong', title), element('span', text.replace(/[*`_#>]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 200), 'gist'));
     const bar = element('div', null, 'bar');
-    bar.append(box, more);
+    bar.append(done ? icon('check') : box, more);
     if (from) bar.append(url ? link(from, url) : element('span', from));
+    if (action) {
+      const button = element('button', action.title, 'act');
+      button.setAttribute('aria-label', action.title + ' ' + title);
+      button.onclick = async () => {
+        button.disabled = true;
+        await act(one);
+        button.disabled = false;
+      };
+      bar.append(button);
+    }
     const full = element('div', null, 'full');
     if (place) {
       const path = element('code', null, 'source');
@@ -236,7 +249,7 @@ export function createOverview({ fail, again, browse: open }) {
     if (!page.hidden && !document.hidden) for (const node of page.querySelectorAll('.agent, .past')) node.look?.();
   }, 1000);
   let shown;
-  return function draw({ key, title, about, row, live, list, sender, copy }) {
+  return function draw({ key, title, about, row, live, list, sender, act, copy }) {
     const { cwd, facts: known = [], links = [], needs } = row ?? {};
     if (shown !== key) {
       shown = key;
@@ -311,7 +324,7 @@ export function createOverview({ fail, again, browse: open }) {
       }),
     ];
     const said = [
-      row && keep('notes', row.notes?.items.length && [row.notes, !!markdown, live.map(({ name, title }) => [name, title]), actions], () => notes(key, row.notes, sender)),
+      row && keep('notes', row.notes?.items.length && [row.notes, !!markdown, live.map(({ name, title }) => [name, title]), actions], () => notes(key, row.notes, sender, act)),
     ];
     const details = keep('facts', known.length && known, () => facts(known, 'Details'));
     const side = [row?.parts && keep('parts', row.parts, () => parts(row.parts)), details];

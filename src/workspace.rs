@@ -31,6 +31,16 @@ pub enum Action {
         #[arg(long, requires = "view", allow_hyphen_values = true)]
         row: Option<String>,
     },
+    /// Run the action of one note without a terminal and print its report.
+    Note {
+        name: String,
+        #[arg(long)]
+        view: String,
+        #[arg(long, allow_hyphen_values = true)]
+        row: String,
+        #[arg(long, allow_hyphen_values = true)]
+        note: String,
+    },
     /// Pass one JSON object to the activity command of the project.
     Record { entry: String },
     /// Resolve a layout and its commands without launching or probing anything.
@@ -714,7 +724,10 @@ pub fn handle(action: Action, home: &Path) -> Result<Value> {
         let (_, task) = views::task(dir, &name, view.as_deref(), row.as_deref())
             .map_err(|_| anyhow::anyhow!("Cannot resolve action for confirmation"))?;
         let argv = task.confirm.context("Action has no confirmation command")?;
-        return views::confirm(&directory(dir, task.cwd.as_deref())?, &argv);
+        return views::report(&directory(dir, task.cwd.as_deref())?, &argv);
+    }
+    if let Action::Note { name, view, row, note } = action {
+        return views::report(dir, &views::note(dir, &name, &view, &row, &note)?);
     }
     if let Action::Record { entry } = &action {
         serde_json::from_str::<serde_json::Map<String, Value>>(entry)

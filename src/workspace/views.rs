@@ -219,6 +219,19 @@ struct Note {
     /// Told to an agent before the text of this one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     send: String,
+    /// Dealt with: still shown, no longer handed to an agent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    done: bool,
+    /// What a person can do with it here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    action: Option<NoteAction>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct NoteAction {
+    title: String,
+    run: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -390,17 +403,18 @@ async fn query(dir: &Path, argv: &[String]) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(super) fn confirm(dir: &Path, argv: &[String]) -> Result<serde_json::Value> {
+/// Runs a command without a terminal and reads its JSON report.
+pub(super) fn report(dir: &Path, argv: &[String]) -> Result<serde_json::Value> {
     use serde_json::Value;
     let bytes = crate::runtime()?
         .block_on(async { tokio::time::timeout(Duration::from_secs(60), query(dir, argv)).await })
-        .context("Confirmation timed out")?
-        .map_err(|_| anyhow::anyhow!("Confirmation command failed"))?;
+        .context("Command timed out")?
+        .map_err(|_| anyhow::anyhow!("Command failed"))?;
     // Deserialization errors can quote private command output.
     let result: Value = serde_json::from_slice(&bytes)
-        .map_err(|_| anyhow::anyhow!("Invalid confirmation JSON"))?;
-    let items = result["items"].as_array().context("Invalid confirmation items")?;
-    let reasons = result["reasons"].as_array().context("Invalid confirmation reasons")?;
+        .map_err(|_| anyhow::anyhow!("Invalid report JSON"))?;
+    let items = result["items"].as_array().context("Invalid report items")?;
+    let reasons = result["reasons"].as_array().context("Invalid report reasons")?;
     let nonblank = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
     ensure!(
         result["ok"].is_boolean()
@@ -418,7 +432,7 @@ pub(super) fn confirm(dir: &Path, argv: &[String]) -> Result<serde_json::Value> 
             })
             && reasons.len() <= 32
             && reasons.iter().all(nonblank),
-        "Invalid confirmation"
+        "Invalid report"
     );
     Ok(result)
 }
@@ -490,6 +504,9 @@ pub(super) fn read(dir: &Path, project: &Manifest, name: &str) -> Result<Output>
                             && n.from.as_ref().is_none_or(|s| plain(s, 256))
                             && n.place.as_ref().is_none_or(|s| plain(s, 1024))
                             && n.url.as_deref().is_none_or(web)
+                            && n.action.as_ref().is_none_or(|a| {
+                                plain(&a.title, 256) && project.actions.contains_key(&a.run)
+                            })
                     })
             }),
             "Invalid view row notes"
@@ -543,6 +560,44 @@ pub(super) fn read(dir: &Path, project: &Manifest, name: &str) -> Result<Output>
         }
     }
     Ok(output)
+}
+
+/// The command of a note's action. The note is read again, so that a stale button does nothing.
+pub(super) fn note(
+    dir: &Path,
+    name: &str,
+    view: &str,
+    row: &str,
+    note: &str,
+) -> Result<Vec<String>> {
+    let mut project = super::manifest(dir)?;
+    read(dir, &project, view)?
+        .rows
+        .into_iter()
+        .find(|r| r.id == row)
+        .and_then(|r| r.notes)
+        .and_then(|n| n.items.into_iter().find(|n| n.id == note))
+        .and_then(|n| n.action)
+        .filter(|a| a.run == name)
+        .context("Action unavailable on note")?;
+    let mut argv = project
+        .actions
+        .remove(name)
+        .context("Unknown workspace action")?
+        .argv;
+    ensure!(
+        super::inputs::plain(row) && super::inputs::plain(note),
+        "Row or note ID cannot be an argument"
+    );
+    for arg in &mut argv[1..] {
+        // One pass each, so that an ID never fills the place of the other.
+        *arg = arg
+            .split("{row}")
+            .map(|part| part.replace("{note}", note))
+            .collect::<Vec<_>>()
+            .join(row);
+    }
+    Ok(argv)
 }
 
 // Re-read on explicit activation so a stale button cannot run a removed action.

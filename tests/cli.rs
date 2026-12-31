@@ -2691,7 +2691,8 @@ fn workspace_view_checks_parts_and_notes() {
             {"title":"api","text":"Merged","tone":"done","step":2,"note":"1 file","url":"https://example.com/1"}]},
         "notes":{"title":"Review","intro":"Check\nthese","items":[
             {"id":"1","title":"Bug","text":"Two\nlines","status":{"text":"Major","tone":"waiting"},
-             "place":"src/a.rs:1","from":"api","url":"https://example.com/2","send":"First"}]}});
+             "place":"src/a.rs:1","from":"api","url":"https://example.com/2","send":"First",
+             "done":true,"action":{"title":"Reopen","run":"once"}}]}});
     let save = |row: &Value| {
         let data = serde_json::json!({ "rows": [row] });
         fs::write(c.0.join("rows.json"), data.to_string()).unwrap();
@@ -2719,6 +2720,8 @@ fn workspace_view_checks_parts_and_notes() {
         ("/notes/items/0/status", serde_json::json!({"text":"Major"})),
         ("/notes/items/0/url", "javascript:alert(1)".into()),
         ("/notes/items/0/place", "a\nb".into()),
+        ("/notes/items/0/action/run", "missing".into()),
+        ("/notes/items/0/action/title", " ".into()),
     ] {
         let mut row = good.clone();
         *row.pointer_mut(at).unwrap() = bad;
@@ -2857,6 +2860,30 @@ fn workspace_confirm_uses_the_row_and_checks_the_reply_without_running() {
     manifest["$layouts"] = json!({"dev":[{"place":"tab","action":"apply"}]});
     fs::write(&file, manifest.to_string()).unwrap();
     assert!(!c.cmd().args(["workspace", "list"]).output().unwrap().status.success());
+}
+
+#[test]
+fn workspace_note_runs_only_what_the_note_offers() {
+    use serde_json::json;
+    let c = Case::new("note");
+    let node = node_path();
+    let script = "require('fs').writeFileSync('ran',JSON.stringify(process.argv.slice(1)));console.log(JSON.stringify({ok:false,items:[],reasons:['Wait']}))";
+    let rows = json!({"rows":[{"id":"{note}","title":"A","notes":{"title":"Review","items":[
+        {"id":"7","title":"Bug","text":"x","action":{"title":"Resolve","run":"resolve"}},
+        {"id":"8","title":"Bug","text":"x"}]}}]});
+    let manifest = json!({
+        "$views":{"items":{"title":"Items","argv":[node,"-e","console.log(process.argv[1])",rows.to_string()]}},
+        "resolve":{"description":"Resolve","row":true,"argv":[node,"-e",script,"{row}/{note}"]},
+        "other":{"description":"Other","argv":[node,"-e",script]}
+    });
+    fs::write(c.0.join("uth.workspace.json"), manifest.to_string()).unwrap();
+    let args = |name, note| ["workspace", "note", name, "--view", "items", "--row", "{note}", "--note", note];
+    for (name, note) in [("resolve", "8"), ("resolve", "9"), ("other", "7")] {
+        assert!(!c.cmd().args(args(name, note)).output().unwrap().status.success());
+    }
+    assert!(!c.0.join("ran").exists());
+    assert_eq!(c.call(&args("resolve", "7"))["reasons"], json!(["Wait"]));
+    assert_eq!(fs::read_to_string(c.0.join("ran")).unwrap(), r#"["{note}/7"]"#);
 }
 
 #[test]

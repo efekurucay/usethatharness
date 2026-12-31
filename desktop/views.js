@@ -765,7 +765,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     const interval = (view.refreshSeconds || 0) * 1000;
     // One that is kept fresh is there to be looked at.
     group.open = interval > 0 || !!view.icon;
-    let timer, due, pending = false;
+    let timer, due, reading, pending = false;
     function resume() {
       if (interval) clearTimeout(timer);
       if (document.hidden || reload.disabled) return;
@@ -777,13 +777,15 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       if (remaining > 0) timer = setTimeout(resume, Math.min(remaining, 2147483647));
       else load();
     }
-    async function load() {
+    /** Settles when what is there now has been read, also when an earlier read had to end first. */
+    function load() {
+      if (reload.disabled) pending = true;
+      else reading = read();
+      return reading;
+    }
+    async function read() {
       if (!group.isConnected || !(group.open || interval || needed)) return;
       clearTimeout(timer);
-      if (reload.disabled) {
-        pending = true;
-        return;
-      }
       pending = false;
       const refocus = document.activeElement === reload;
       reload.disabled = true;
@@ -860,7 +862,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
         reload.disabled = false;
         if (!group.isConnected) return;
         if (refocus && document.activeElement === document.body) reload.focus({ preventScroll: true });
-        if (pending) void load();
+        if (pending) await load();
         else if (interval) {
           due = Date.now() + interval;
           resume();
@@ -923,7 +925,8 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       const reason = session ? (row ? title(session.name, contextOf(name, row, undefined, session.run)) + ': ' : '') + (session.message || 'Needs you') : row.needs || 'Needs you';
       item.append(about, element('strong', subject), element('p', reason));
       const buttons = element('div');
-      if (!session && row.notes?.items.length) buttons.append(sender(name, row, () => row.notes.items));
+      const left = row.notes?.items.filter(({ done }) => !done) ?? [];
+      if (!session && left.length) buttons.append(sender(name, row, () => left));
       const open = element('button', session ? 'Go to session' : 'Open');
       open.onclick = () => {
         if (!session) {
@@ -1003,6 +1006,13 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       return all.sort((a, b) => !!a.last - !!b.last);
     },
     sender,
+    /** Does what a note offers, out of sight, and reads the list again. */
+    async note(view, row, { id, action }) {
+      const result = await api.note({ view, rowId: row.id, run: action.run }, id);
+      // Also after a refusal: someone else can have been first.
+      await loaders.get([...rows].find(([, { name }]) => name === view)?.[0])?.();
+      if (!result?.ok) throw Error(result?.reasons.join(' ') || action.title + ' did not work. The list was read again.');
+    },
     title,
     rename,
     open: (name) => open(name, { run: name }),

@@ -198,6 +198,7 @@ function drawOverview() {
     live: rail?.live() ?? [],
     list: choices().filter(({ runs }) => !runs),
     sender: (chosen) => rail.sender(context.view, row, chosen),
+    act: (note) => rail.note(context.view, row, note).catch(fail),
     copy: (point) => rail.copy(row, point),
   });
 }

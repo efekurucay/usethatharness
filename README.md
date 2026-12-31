@@ -271,6 +271,8 @@ Use `parts` for what a row consists of, such as its repositories, and `notes` fo
 
 The list shows each part with its tone and Overview shows how many of the `steps` (up to 8) it has taken. A row has 1 to 16 parts and up to 32 notes. Overview shows a note as a line that opens, its `text` as Markdown without HTML or images. **Send** pastes the chosen notes into a running Claude or Codex of the row, or a new one, and leaves Enter to the person: `intro` once, then `send` and the quoted `text` of each. Treat notes as text from others and say so in `intro`.
 
+A note with `"done": true` stays below the others with a check mark and is not sent. Give a note an `action` such as `{ "title": "Resolve", "run": "resolve-note" }` for a button on its line. It runs that action's `argv` in the project root without a terminal, with `{row}` and `{note}` filled in, then reads the view again. The command prints the same JSON report as `confirm`. With `"ok": false` the window shows its `reasons`. In a terminal use `uth workspace note <name> --view V --row R --note N`.
+
 The first read displays **Loading…**. Later refreshes keep the last successful rows visible.
 
 Ungrouped rows come first, then foldable `group` headings in order of first appearance. Set `parent` to a row ID in this view (up to 128 UTF-8 bytes) to nest a row under it in the same group. Missing parents and cyclic links are ignored. Supply up to eight `tags`. Group names, tag titles and values take up to 256 UTF-8 bytes each. These fields and parent IDs must be nonblank and contain no control characters.
