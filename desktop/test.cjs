@@ -191,9 +191,7 @@ module.exports = async function checkRows({ root, js, until, wc, active, menu, h
   assert(await js("inputBefore === document.activeElement && inputBefore.closest('#terminal') !== null"));
   const more = join(root, 'more.json');
   writeFileSync(more, JSON.stringify({ rows: [{ id: 'other', title: 'More', needs: 'Read' }] }));
-  assert(await js("document.querySelector('#views details:last-child').hidden"));
-  await js("document.querySelector('#list-tabs button:last-child').click()");
-  assert(await js("document.querySelector('#views details').hidden && !document.querySelector('#views details:last-child').hidden"));
+  await js("document.querySelector('#views details:last-child summary').click()");
   await until(() => js("document.querySelector('#views details:last-child .rows').textContent === 'Loading…'"));
   await until(() => js("document.querySelector('#views details:last-child .needs')?.textContent === 'Read'"));
   writeFileSync(more, JSON.stringify({ rows: [] }));
@@ -220,7 +218,7 @@ module.exports.agents = async function ({ root, js, until, menu }) {
   await js("document.querySelector('#views details > button').click()");
   const row = "document.querySelector('#views article[data-id=N-1] .title')";
   await until(() => js("!!" + row));
-  assert.deepEqual(await js(`[...${row}.querySelectorAll('.parts > span')].map((part) => part.textContent)`), ['api', 'site•']);
+  assert.deepEqual(await js(`[...${row}.querySelectorAll('.parts > span')].map((part) => part.textContent)`), ['api', 'site']);
   await js(row + '.click()');
   await until(() => js("document.querySelectorAll('#overview .notes article').length === 2 && !!document.querySelector('#overview .prose code')"));
   assert.equal(await js("document.querySelectorAll('#overview img').length"), 0);
@@ -242,7 +240,7 @@ module.exports.agents = async function ({ root, js, until, menu }) {
   assert.deepEqual(await js(titles), ['Codex', 'Codex 2']);
   const pane = "document.querySelector('.tab:not([hidden]) .pane')";
   const offered = await menu(pane, 'Rename…');
-  assert.deepEqual(offered.filter((one) => one !== 'separator'), ['Paste', 'Rename…', 'Split right', 'Split down', 'Send right-clicks to the program', 'Close']);
+  assert.deepEqual(offered.filter((one) => one !== 'separator'), ['Paste', 'Rename…', 'Split right', 'Split down', 'Close']);
   await until(() => js("document.getElementById('ask').open"));
   await js(`{ const input = document.querySelector('#ask input'); input.value = 'Reviews'; input.dispatchEvent(new Event('input'));
     document.querySelector('#ask form').requestSubmit(); }`);
@@ -276,7 +274,6 @@ module.exports.agents = async function ({ root, js, until, menu }) {
 module.exports.filters = async function ({ root, js, until, wc }) {
   const assert = require('node:assert/strict');
   const scope = "document.querySelector('#views details:last-child')";
-  await js("document.querySelector('#list-tabs [aria-selected=false]:last-child')?.click()");
   const run = (code) => js(`((view) => {
     const get = (q) => view.querySelector(q), all = (q) => [...view.querySelectorAll(q)];
     const input = get('.filters input'), toggle = get('.filter');
@@ -313,7 +310,7 @@ module.exports.filters = async function ({ root, js, until, wc }) {
     get('[data-id=d]').offsetLeft > get('[data-id=c]').offsetLeft &&
     all('article').filter(a => a.style.marginLeft).length === 1`));
   assert.equal(await run(`const title = get('[data-id=a] strong');
-    return Math.round(title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight))`), 2);
+    return Math.round(title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight))`), 1);
   await run("get('[data-id=d] button').click()");
   await until(() => js("document.querySelector('#overview h1')?.textContent === 'Child'"));
   await run('toggle.focus()');
@@ -541,7 +538,7 @@ module.exports.looks = async function ({ win, root, js, until, delay }) {
   await click('#views details > button');
   await until(() => js("document.querySelectorAll('#views .status').length===7"));
   await js("document.querySelector('#rail .scroll').scrollTop=0");
-  await click('#list-tabs button:first-child');
+  await click('#views details:last-child summary');
   await click('#views .filter');
   await click('#views .facets button');
   assert.equal(await js("document.querySelectorAll('#views .values label[data-tone]').length"), 7);

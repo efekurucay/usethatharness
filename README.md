@@ -269,7 +269,7 @@ Use `parts` for what a row consists of, such as its repositories, and `notes` fo
 ] }
 ```
 
-The list shows each part with its tone and Overview shows how many of the `steps` (up to 8) it has taken. A row has 1 to 16 parts and up to 32 notes. Overview shows a note as a card, its `text` as Markdown without HTML or images. **Send** pastes the chosen notes into a running Claude or Codex of the row, or a new one, and leaves Enter to the person: `intro` once, then `send` and the quoted `text` of each. Treat notes as text from others and say so in `intro`.
+The list shows each part with its tone and Overview shows how many of the `steps` (up to 8) it has taken. A row has 1 to 16 parts and up to 32 notes. Overview shows a note as a line that opens, its `text` as Markdown without HTML or images. **Send** pastes the chosen notes into a running Claude or Codex of the row, or a new one, and leaves Enter to the person: `intro` once, then `send` and the quoted `text` of each. Treat notes as text from others and say so in `intro`.
 
 The first read displays **Loading…**. Later refreshes keep the last successful rows visible.
 
@@ -281,9 +281,9 @@ A row is a place with its own tabs. **Overview** shows a card for each running a
 
 In Electron, open **Settings** at the bottom of the strip or search for **Appearance**. A view with the `settings` icon shares its title bar with the Appearance tab. Theme, window text size, accent, list density and terminal font and cursor settings apply to all open projects. **Reset** restores Dark, Normal, Blue, Comfortable, the default 13 px terminal font and a steady cursor. Missing or invalid `appearance.json` in the app's user data uses those defaults.
 
-The strip at the far left holds the places of the window: the lists of rows under the title of the first one, each view with an `icon`, and **Terminals** for those that belong to no row. Give a view an `icon` (`book`, `chart`, `clock`, `rocket` or `settings`) when it is a tool and not a list. Its button opens the page of its first row over the whole window. Two or more lists stand behind tabs, and a dot marks one where something waits. Click the open tab to refresh it. Views appear in the order of the manifest, `settings` always last.
+The strip at the far left holds the places of the window: the lists of rows under the title of the first one, each view with an `icon`, and **Terminals** for those that belong to no row. Give a view an `icon` (`book`, `chart`, `clock`, `rocket` or `settings`) when it is a tool and not a list. Its button opens the page of its first row over the whole window. Two or more lists stand below each other. Views appear in the order of the manifest, `settings` always last.
 
-Set an optional `page` to a local HTTP address on `127.0.0.1`, `localhost` or `[::1]` without credentials. Selecting the row opens an isolated tab above the terminals. Select it again to return without reloading, or close its tab. Each row action takes exactly one of `run` or `page`, where `page` follows the same address rules and opens a tab identified by its title beside the row’s terminals. An action that goes on with a conversation can say which: `text` (up to 256 UTF-8 bytes) and `at` (milliseconds) show on its card. The side browser remains independent. Page addresses can contain keys. Keep them out of row labels and logs. HTTPS links that open a new window go to the default browser, and the page may write to the clipboard. Layouts save only terminals.
+Set an optional `page` to a local HTTP address on `127.0.0.1`, `localhost` or `[::1]` without credentials. Selecting the row opens an isolated tab above the terminals. Select it again to return without reloading, or close its tab. Each row action takes exactly one of `run` or `page`, where `page` follows the same address rules and opens a tab identified by its title beside the row’s terminals. An action that goes on with a conversation can say which: `text` (up to 256 UTF-8 bytes) and `at` (milliseconds) show on its line. The side browser remains independent. Page addresses can contain keys. Keep them out of row labels and logs. HTTPS links that open a new window go to the default browser, and the page may write to the clipboard. Layouts save only terminals.
 
 Set `needs` to nonblank text up to 256 UTF-8 bytes without control characters. These rows come first within their group, together with their parents, and show the text on a line of its own. The bell opens a list of them, and of terminals that wait, on the right. Omit `needs` in the next response to clear it. When the window becomes visible again, it rechecks untimed views with outstanding requests, even if collapsed. The window keeps no history of requests. Use `refreshSeconds` for discovery on a fresh launch.
 
@@ -397,7 +397,7 @@ $bin = Split-Path (Get-Command uth.exe).Source
 New-Item -ItemType Junction -Path (Join-Path $bin uth-desktop) -Target (Resolve-Path desktop).Path
 ```
 
-Run `uth workspace desktop` from a project. Inspect the command by hovering over a project action. Clicking opens it in a tab or focuses its running pane. Right-click a tab to rename it, split it or close others. Right-click in a terminal to copy, paste, rename, split, zoom or close it. A program that uses the mouse gets these clicks after **Send right-clicks to the program**; Shift and right-click still opens the menu. Supply additional arguments through the CLI.
+Run `uth workspace desktop` from a project. Inspect the command by hovering over a project action. Clicking opens it in a tab or focuses its running pane. Right-click a tab to rename it, split it or close others. Right-click in a terminal to copy, paste, rename, split, zoom or close it. Supply additional arguments through the CLI.
 
 | Terminal action | macOS | Windows |
 | --- | --- | --- |

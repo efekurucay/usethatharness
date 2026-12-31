@@ -374,11 +374,11 @@ summary {
   display: flex;
   align-items: center;
   height: 28px;
-  margin: 18px 0 2px;
-  padding: 0 8px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
+  margin: 14px 0 4px;
+  padding: 0 10px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
 }
 h3 button {
   margin: 0 -6px 0 auto;
@@ -460,63 +460,6 @@ output {
   color: var(--wrong);
 }
 
-/* One list at a time */
-#list-tabs {
-  display: flex;
-  gap: 2px;
-  height: 30px;
-  margin: 12px 0 6px;
-  padding-right: 60px;
-}
-#list-tabs[hidden] {
-  display: none;
-}
-#list-tabs button {
-  min-width: 0;
-  height: 30px;
-  padding: 0 9px;
-  gap: 6px;
-  color: var(--muted);
-  font-weight: 500;
-}
-#list-tabs button[aria-selected='true'] {
-  background: var(--chosen);
-  color: var(--text);
-}
-#list-tabs span {
-  font-size: 11.5px;
-  opacity: 0.75;
-}
-#list-tabs [data-waits]:not([aria-selected='true'])::after {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--waits);
-}
-#views {
-  position: relative;
-}
-#views.tabbed details {
-  position: static;
-}
-#views.tabbed summary {
-  display: none;
-}
-#views.tabbed details > button {
-  top: -35px;
-}
-#views.tabbed details:has(> .add) > button.filter {
-  right: 28px;
-}
-#views.tabbed details:not(:has(> .add)) > button.filter {
-  right: 0;
-}
-/* The tab reads its list again. */
-#views.tabbed details > button:not(.add, .filter) {
-  display: none;
-}
-
 /* Rows of the project. Choosing one shows its terminals or its page. */
 #views details {
   position: relative;
@@ -532,17 +475,20 @@ output {
   right: 0;
   opacity: 1;
 }
-#views details:not(:has(> .add)) > button:first-of-type {
-  right: 0;
-}
 #views details > button.filter {
   opacity: 1;
   right: 28px;
+}
+#views details:not(:has(> .add)) > button.filter,
+#views details:not(:has(> .add)):has(> .filter[hidden]) > button {
+  right: 0;
 }
 #views details:has(> .add) > button.filter {
   right: 56px;
 }
 #views summary span {
+  color: var(--muted);
+  font-weight: 400;
   margin-left: 6px;
   white-space: nowrap;
 }
@@ -682,6 +628,13 @@ aside p {
 aside article {
   margin-bottom: 2px;
 }
+/* A second list holds what can wait, so its rows are shorter. */
+#views details ~ details .title {
+  padding-block: 6px;
+}
+#views details ~ details .title strong {
+  -webkit-line-clamp: 1;
+}
 .title {
   width: 100%;
   height: auto;
@@ -775,9 +728,6 @@ aside article {
   align-items: center;
   gap: 5px;
 }
-.title .parts b {
-  color: var(--waits);
-}
 .mark {
   display: grid;
   place-items: center;
@@ -788,12 +738,12 @@ aside article {
 }
 .mark:empty::before {
   content: '';
-  width: 7px;
-  height: 7px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
-  background: var(--tone);
+  background: conic-gradient(var(--tone) var(--share, 100%), color-mix(in srgb, var(--tone) 28%, transparent) 0);
 }
-.mark:is([data-tone=quiet], [data-tone=waiting]):empty::before {
+.mark[data-tone=quiet]:empty::before {
   background: none;
   box-shadow: inset 0 0 0 1.5px var(--tone);
 }
@@ -1004,28 +954,27 @@ aside article {
   user-select: text;
 }
 #overview > div {
-  max-width: 720px;
+  max-width: 760px;
   margin: 0 auto;
-  padding: clamp(24px, 6vh, 56px) 32px 48px;
+  padding: 32px 36px 56px;
 }
 #overview > .split {
-  max-width: 1120px;
+  max-width: 1200px;
 }
 #overview > div > header {
   height: auto;
   align-items: start;
   justify-content: space-between;
   gap: 24px;
-  margin-bottom: 26px;
+  margin-bottom: 22px;
   padding: 0;
   background: none;
   -webkit-app-region: no-drag;
 }
 #overview h1 {
-  margin: 6px 0 0;
-  font-size: 22px;
-  line-height: 1.25;
-  font-weight: 600;
+  margin: 5px 0 0;
+  font: 600 25px/1.22 'Segoe UI Variable Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  letter-spacing: -0.015em;
   text-wrap: balance;
 }
 #overview h2 {
@@ -1043,6 +992,25 @@ aside article {
   margin-top: 6px;
   color: var(--waits);
 }
+#overview header .status {
+  display: inline;
+  overflow: visible;
+  padding: 0;
+  margin-right: 10px;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  vertical-align: baseline;
+}
+#overview header .status::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--tone);
+}
 .ways {
   display: flex;
   flex: none;
@@ -1055,23 +1023,25 @@ aside article {
 .columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 26px;
+  gap: 32px;
 }
 .columns > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 22px;
+  gap: 14px;
   min-width: 0;
+}
+.columns > .side {
+  gap: 30px;
 }
 .columns > div:empty {
   display: none;
 }
 @container (min-width: 820px) {
   .split .columns {
-    display: grid;
-    grid-template: auto 1fr / minmax(0, 1fr) 300px;
-    gap: 26px 32px;
+    grid-template: auto 1fr / minmax(0, 1fr) 316px;
+    gap: 32px 44px;
   }
   .split .side {
     grid-area: 1 / 2 / span 2;
@@ -1087,20 +1057,39 @@ aside article {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 28px;
+  min-height: 32px;
   margin-bottom: 6px;
 }
 .head > span {
   color: var(--muted);
-  font-size: 12px;
 }
 .head > .send {
   margin-left: auto;
 }
-/* What runs, a card each */
+
+/* What can be started */
+.start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.start button {
+  height: 34px;
+  padding: 0 14px 0 11px;
+  border-radius: 8px;
+  background: light-dark(var(--chrome), var(--raised));
+  color: var(--text);
+  font-weight: 500;
+}
+.start button .icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* What runs, a small screen each */
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 10px;
 }
 .agent {
@@ -1108,19 +1097,21 @@ aside article {
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  gap: 7px;
+  gap: 0;
   min-width: 0;
-  height: 158px;
-  padding: 12px 13px;
+  height: auto;
+  min-height: 112px;
+  padding: 0;
+  overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 10px;
-  background: light-dark(var(--chrome), var(--raised));
+  background: light-dark(#fff, #0b0c10);
   text-align: left;
   user-select: none;
 }
 button.agent:hover:not(:disabled) {
   border-color: var(--edge);
-  background: var(--chosen);
+  background: light-dark(#fff, #0b0c10);
 }
 .agent[data-state='blocked'] {
   border-color: var(--waits);
@@ -1134,10 +1125,13 @@ button.agent:hover:not(:disabled) {
   flex: none;
   align-items: center;
   gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  background: light-dark(var(--chrome), var(--raised));
 }
 .who .icon {
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
 }
 .who strong {
   flex: 1;
@@ -1149,125 +1143,150 @@ button.agent:hover:not(:disabled) {
 }
 .agent p {
   flex: none;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  margin: 0;
+  padding: 10px 12px 0;
   overflow: hidden;
-  color: var(--soft);
-  font-size: 12.5px;
-  white-space: normal;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .agent pre {
   display: flex;
   flex: 1;
   flex-direction: column;
-  justify-content: flex-end;
   min-height: 0;
   margin: 0;
+  padding: 8px 12px 11px;
   overflow: hidden;
   color: var(--muted);
-  font: 11px/1.5 var(--code-font, 'Cascadia Mono', Consolas, monospace);
+  font: 11.5px/1.55 var(--code-font, 'Cascadia Mono', Consolas, monospace);
   white-space: pre;
-  mask-image: linear-gradient(transparent, #000 45%), linear-gradient(90deg, #000 85%, transparent);
-  mask-composite: intersect;
+  mask: linear-gradient(90deg, #000 85%, transparent);
 }
-.agent.past,
-.agent.new {
-  background: none;
+
+/* Conversations to go on with, a line each */
+.past {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  gap: 10px;
+  border-radius: 8px;
+  text-align: left;
 }
-.agent.past p {
-  -webkit-line-clamp: 4;
+.past .icon {
+  width: 15px;
+  height: 15px;
 }
-.agent.past > span {
-  margin-top: auto;
+.past p {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.past small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.past > span {
   color: var(--accent);
   font-weight: 500;
 }
-.agent.new {
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  border-style: dashed;
-}
-.agent.new strong {
-  color: var(--muted);
-  font-weight: 500;
-}
-.agent.new .start {
-  justify-content: center;
-}
-.head > .start {
-  margin-left: auto;
-}
-.head > .start button {
-  height: 28px;
-  padding: 0 10px 0 7px;
-  gap: 5px;
-}
-.head > .start .icon:first-child {
-  width: 12px;
-  height: 12px;
-  color: var(--muted);
-}
-.terminals .agent {
-  height: 118px;
-}
-.columns > div > .start {
-  margin-top: -14px;
-}
-.start {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.start button {
-  height: 32px;
-  padding: 0 13px 0 11px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  color: var(--text);
-}
-.start button .icon {
-  width: 14px;
-  height: 14px;
-}
+
+/* How far each part has come: the steps are named once, above their column */
+.names,
 .part {
   display: grid;
-  grid-template-columns: 12px 1fr auto;
+  grid-template-columns: minmax(90px, 1fr) repeat(var(--steps), minmax(0, 50px));
   align-items: center;
-  gap: 7px 9px;
-  padding: 9px 0 11px;
+  width: 100%;
+  height: auto;
+  padding: 0;
+  gap: 0;
 }
-.part + .part {
+.track:not(:has(.names)) .part {
+  grid-template-columns: minmax(90px, 1fr) minmax(0, auto);
+}
+.names {
+  height: 24px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.names span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.part {
+  min-height: 42px;
+  padding: 4px 0;
+  border-radius: 0;
   border-top: 1px solid var(--line);
+  color: inherit;
+  text-align: left;
+}
+.part > div {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .part strong {
   font-weight: 500;
 }
-.part > span {
-  color: var(--tone);
-  text-align: right;
-}
 .part small {
   display: block;
   color: var(--waits);
-  font-size: 12px;
+  font-size: 11.5px;
 }
-.steps {
-  display: flex;
-  grid-column: 2 / -1;
-  gap: 3px;
+.part .said {
+  color: var(--tone);
 }
-.steps i {
-  flex: 1;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--chosen);
+.part > span {
+  color: var(--tone);
 }
-.steps .taken {
-  background: var(--tone);
+.part > i {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 18px;
 }
+/* The way from the step before */
+.part > i + i::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  left: calc(-50% + 11px);
+  width: calc(100% - 22px);
+  height: 2px;
+  background: var(--line);
+}
+.part > .taken + .taken::before {
+  background: color-mix(in srgb, var(--done) 55%, transparent);
+}
+.part > i::after {
+  content: '';
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--edge);
+  border-radius: 50%;
+}
+.part > .taken::after {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--done) 20%, transparent);
+}
+.part > .reached::after {
+  border: 4px solid var(--tone);
+  background: none;
+}
+.part > i .icon {
+  grid-area: 1 / 1;
+  width: 11px;
+  height: 11px;
+  color: var(--done);
+  stroke-width: 3;
+}
+
+/* Notes, a line each until one is opened */
 .notes input[type=checkbox] {
   flex: none;
   width: 14px;
@@ -1275,39 +1294,72 @@ button.agent:hover:not(:disabled) {
   margin: 0;
   accent-color: var(--accent);
 }
-.notes article {
-  margin-top: 8px;
-  padding: 11px 14px 12px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-}
 .notes .head {
-  padding-left: 15px;
+  gap: 10px;
 }
-.bar,
-.bar label {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
+.notes article {
+  border-top: 1px solid var(--line);
 }
 .bar {
-  justify-content: space-between;
-}
-.bar strong {
-  font-weight: 600;
-}
-.bar .status {
-  margin: 0 0 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 .bar > :is(span, .link) {
   flex: none;
   color: var(--muted);
   font-size: 12px;
 }
+.more {
+  flex: 1;
+  justify-content: flex-start;
+  height: 38px;
+  padding: 0;
+  gap: 10px;
+  text-align: left;
+}
+.more:hover:not(:disabled) {
+  background: none;
+}
+.more > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.more strong {
+  flex: none;
+  max-width: 50%;
+  color: var(--text);
+  font-weight: 500;
+}
+.level {
+  flex: none;
+  width: 62px;
+  color: var(--tone);
+  font-size: 12px;
+  font-weight: 600;
+}
+.gist {
+  flex: 1;
+  color: var(--muted);
+}
+.more[aria-expanded=true] {
+  height: auto;
+  min-height: 38px;
+}
+.more[aria-expanded=true] :is(strong, .level) {
+  white-space: normal;
+}
+.more[aria-expanded=true] .gist {
+  visibility: hidden;
+}
+.full {
+  padding: 0 0 16px 24px;
+}
 .source {
   display: block;
-  margin: 7px 0 0 23px;
+  margin-bottom: 8px;
   overflow: hidden;
   direction: rtl;
   color: var(--soft);
@@ -1321,17 +1373,10 @@ button.agent:hover:not(:disabled) {
   color: var(--muted);
 }
 .prose {
-  margin: 6px 0 0 23px;
+  max-width: 72ch;
   color: var(--soft);
-  line-height: 1.5;
+  line-height: 1.55;
   overflow-wrap: anywhere;
-}
-.prose.folded {
-  max-height: 6em;
-  overflow: hidden;
-}
-.prose.folded:has(+ .more:not([hidden])) {
-  mask: linear-gradient(#000 60%, transparent);
 }
 .prose > :first-child {
   margin-top: 0;
@@ -1355,16 +1400,10 @@ button.agent:hover:not(:disabled) {
   border-radius: 7px;
   background: var(--chrome);
 }
-.more {
-  display: block;
-  margin: 6px 0 0 23px;
-  color: var(--muted);
-  font-size: 12px;
-}
 .facts dl {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 7px 20px;
+  gap: 8px 20px;
   margin: 0;
 }
 dt {

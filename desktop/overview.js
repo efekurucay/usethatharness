@@ -1,4 +1,4 @@
-import { badge, element, icon, labelStatus, mark } from './views.js';
+import { badge, element, icon, labelStatus } from './views.js';
 const api = window.workspace;
 const page = document.getElementById('overview');
 let markdown;
@@ -63,38 +63,18 @@ function liveCard({ title, mark: run, agent, state, message, go, pane }) {
   return node;
 }
 /** The last conversation, to go on with. */
-function pastCard({ title, mark: run, agent, text, at, go }) {
-  const node = element('button', null, 'agent past');
+function pastLine({ title, mark: run, agent, text, at, go }) {
+  const node = element('button', null, 'past');
   const when = element('small');
   node.look = () => {
     const text = at ? ago(at) : '';
     if (when.textContent !== text) when.textContent = text;
   };
   node.look();
-  node.append(top(run, agent, when), element('p', text || 'Last conversation'), element('span', title.replace(' ' + agent, '')));
+  node.title = title + '\n' + (text ?? '');
+  node.append(icon(run), element('p', text || 'Last conversation with ' + agent), when, element('span', title.replace(' ' + agent, '')));
   node.onclick = go;
   return node;
-}
-/** Starts one more. An agent with a single way to start needs only its name. */
-function newAgents(list, any) {
-  const line = starts(list.map((one) => ({ ...one, title: list.filter(({ agent }) => agent === one.agent).length > 1 ? one.title : one.agent })));
-  if (any) {
-    for (const button of line.children) {
-      button.title = 'New ' + button.textContent;
-      button.prepend(icon('plus'));
-    }
-    return line;
-  }
-  const empty = element('div', null, 'agent new');
-  empty.append(element('strong', 'No agent works here yet'), line);
-  return empty;
-}
-function others(live) {
-  const section = card('terminals', 'Terminals');
-  const grid = element('div', null, 'grid');
-  grid.append(...live.map(liveCard));
-  section.append(grid);
-  return section;
 }
 
 function starts(list) {
@@ -109,23 +89,45 @@ function starts(list) {
   return line;
 }
 
+/** A line for each part and a column for each step, so that the names of the steps stand once. */
 function parts({ title, text, steps = [], items }) {
   const section = card('parts', title, text);
-  for (const { title, text, tone, step, note, url } of items) {
-    const line = element('div', null, 'part');
-    line.dataset.tone = tone;
-    const said = element('span');
-    said.append(url ? link(text, url) : text);
-    if (note) said.append(element('small', note));
-    line.append(mark(tone), element('strong', title), said);
-    if (steps.length) {
-      const way = element('div', null, 'steps');
-      way.title = steps.map((name, i) => (i < step ? '✓ ' : '– ') + name).join('\n');
-      way.append(...steps.map((_, i) => element('i', null, i < step ? 'taken' : '')));
-      line.append(way);
-    }
-    section.append(line);
+  const table = element('div', null, 'track');
+  table.style.setProperty('--steps', steps.length);
+  if (steps.length) {
+    const names = element('div', null, 'names');
+    names.append(element('span'), ...steps.map((name) => {
+      const label = element('span', name);
+      label.title = name;
+      return label;
+    }));
+    table.append(names);
   }
+  for (const { title, text, tone, step = 0, note, url } of items) {
+    const line = element(url ? 'button' : 'div', null, 'part');
+    line.dataset.tone = tone;
+    line.title = [title + ': ' + text, note, url && 'Click to open'].filter(Boolean).join('\n');
+    const name = element('div');
+    name.append(element('strong', title));
+    // The columns tell the rest, but not why nothing or no more was reached.
+    if (steps.length && (!step || tone === 'wrong' || tone === 'waiting')) name.append(element('small', text, 'said'));
+    if (note) name.append(element('small', note));
+    line.append(name);
+    if (steps.length) {
+      if (!url) line.setAttribute('role', 'group');
+      line.setAttribute('aria-label', line.title);
+      for (const i of steps.keys()) {
+        const node = element('i', null, i < step ? 'taken' : '');
+        // The last one reached says how it stands there. Those before it are over.
+        if (i === step - 1 && tone !== 'done') node.classList.add('reached');
+        else if (i < step) node.append(icon('check'));
+        line.append(node);
+      }
+    } else line.append(element('span', text));
+    if (url) line.onclick = () => api.link(url);
+    table.append(line);
+  }
+  section.append(table);
   return section;
 }
 
@@ -149,7 +151,7 @@ function notes(key, { title, items }, sender) {
   const out = left.get(key) ?? left.set(key, new Set()).get(key);
   for (const id of out) if (!items.some((one) => one.id === id)) out.delete(id);
   const chosen = () => items.filter(({ id }) => !out.has(id));
-  const section = card('notes', title, items.length + ' open');
+  const section = card('notes', title, items.length);
   const head = section.firstChild;
   const all = element('input');
   all.type = 'checkbox';
@@ -174,47 +176,46 @@ function notes(key, { title, items }, sender) {
   };
   for (const { id, title, text, status, from, place, url } of items) {
     const note = element('article');
-    const top = element('label');
     const box = element('input');
     box.type = 'checkbox';
     box.checked = !out.has(id);
+    box.setAttribute('aria-label', 'Choose ' + title);
     box.onchange = () => {
       if (box.checked) out.delete(id);
       else out.add(id);
       count();
     };
     boxes.push({ box, id });
-    const name = element('strong', title);
-    top.append(box, name);
-    labelStatus(name, status);
-    if (status) name.append(name.firstChild);
+    const more = element('button', null, 'more');
+    more.title = [status?.text, title].filter(Boolean).join(': ');
+    const level = element('span', status?.text, 'level');
+    if (status) level.dataset.tone = status.tone;
+    more.append(level, element('strong', title), element('span', text.replace(/[*`_#>]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 200), 'gist'));
     const bar = element('div', null, 'bar');
-    bar.append(top);
+    bar.append(box, more);
     if (from) bar.append(url ? link(from, url) : element('span', from));
-    note.append(bar);
+    const full = element('div', null, 'full');
     if (place) {
       const path = element('code', null, 'source');
       const file = place.slice(place.lastIndexOf('/') + 1);
       path.title = place;
       path.append(element('span', place.slice(0, -file.length)), file);
-      note.append(path);
+      full.append(path);
     }
     const body = element('div', null, 'prose');
     if (markdown) markdown(body, text);
     else body.textContent = text;
-    const more = element('button', null, 'link more');
+    full.append(body);
     const fold = () => {
-      body.classList.toggle('folded', !opened.has(id));
-      more.textContent = opened.has(id) ? 'Show less' : 'Show more';
+      full.hidden = !opened.has(id);
+      more.setAttribute('aria-expanded', String(opened.has(id)));
     };
     more.onclick = () => {
       if (!opened.delete(id)) opened.add(id);
       fold();
     };
     fold();
-    note.append(body, more);
-    // Known once it has a size.
-    new ResizeObserver(() => (more.hidden = !opened.has(id) && body.scrollHeight <= body.clientHeight + 2)).observe(body);
+    note.append(bar, full);
     section.append(note);
   }
   count();
@@ -231,7 +232,7 @@ export function createOverview({ fail, again }) {
   }, () => {});
   // What they write shows while it is written.
   setInterval(() => {
-    if (!page.hidden && !document.hidden) for (const node of page.querySelectorAll('.agent')) node.look?.();
+    if (!page.hidden && !document.hidden) for (const node of page.querySelectorAll('.agent, .past')) node.look?.();
   }, 1000);
   let shown;
   return function draw({ key, title, about, row, live, list, sender, copy }) {
@@ -292,28 +293,21 @@ export function createOverview({ fail, again }) {
     const actions = row?.actions.map(({ text, at, ...action }) => action);
     const [mine, rest] = [true, false].map((is) => [live, list].map((all) => all.filter(({ agent }) => !!agent === is)));
     const past = mine[1].filter(({ text, at }) => text || at);
-    const fresh = mine[1].filter((one) => !past.includes(one));
-    const any = mine[0].length || past.length;
-    const agents = keep('agents', (any || fresh.length) && true, () => {
-      const section = card('agents', 'Agents');
-      section.append(element('div', null, 'grid'));
-      return section;
-    });
-    if (agents) {
-      const [head, grid] = agents.children;
-      const more = keep('fresh', fresh.length && [fresh.map(plain), actions, !!any], () => newAgents(fresh, any));
-      const cards = keep('cards', any && [mine[0].map(plain), past.map(plain), actions], () => {
-        const node = element('div');
-        node.append(...mine[0].map(liveCard), ...past.map(pastCard));
-        return node;
-      });
-      place(head, [head.firstChild, any && more]);
-      place(grid, any ? (cards.all ??= [...cards.children]) : [more]);
-    }
+    // What can be started stands in one line: agents first, then the rest.
+    const fresh = [...mine[1].filter((one) => !past.includes(one)), ...rest[1]];
+    const running = [...mine[0], ...rest[0]];
     const work = [
-      agents,
-      keep('terminals', rest[0].length && rest[0].map(plain), () => others(rest[0])),
-      keep('start', rest[1].length && [rest[1].map(plain), actions], () => starts(rest[1])),
+      keep('start', fresh.length && [fresh.map(plain), actions], () => starts(fresh)),
+      keep('cards', running.length && running.map(plain), () => {
+        const node = element('div', null, 'grid');
+        node.append(...running.map(liveCard));
+        return node;
+      }),
+      keep('past', past.length && [past.map(plain), actions], () => {
+        const node = element('div', null, 'pasts');
+        node.append(...past.map(pastLine));
+        return node;
+      }),
     ];
     const said = [
       row && keep('notes', row.notes?.items.length && [row.notes, !!markdown, live.map(({ name, title }) => [name, title]), actions], () => notes(key, row.notes, sender)),

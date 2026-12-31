@@ -231,8 +231,6 @@ async function paneMenu(pane) {
     [{ text: 'Split down', keys: keys.down }, act('down')],
     ...(split ? [[{ text: 'Zoom', keys: keys.zoom, checked: pane.tab.root.classList.contains('zoom') }, act('zoom')]] : []),
     [],
-    [{ text: 'Send right-clicks to the program', checked: !!pane.clicks }, () => (pane.clicks = !pane.clicks)],
-    [],
     [{ text: split ? 'Close pane' : 'Close', keys: keys.dismiss }, act('dismiss')],
   ];
   await entries[await api.menu(entries.map(([label]) => label ?? null))]?.[1]();
@@ -350,16 +348,15 @@ async function open(name, mode, direction, context, inputs) {
     fit.fit();
     el.onpointerdown = () => focus(pane, false);
     if (api.menu) {
-      const ours = (e) => !pane.clicks || e.shiftKey;
       // Before xterm.js, which would tell the program.
       for (const type of ['mousedown', 'mouseup'])
         el.addEventListener(type, (e) => {
-          if (e.button === 2 && ours(e)) e.stopPropagation();
+          if (e.button === 2) e.stopPropagation();
         }, true);
       el.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (ours(e)) paneMenu(pane).catch(onError);
+        paneMenu(pane).catch(onError);
       }, true);
     }
     el.onfocusin = () => {

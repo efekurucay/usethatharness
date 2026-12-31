@@ -266,7 +266,7 @@ async function run() {
     assert.equal(await js("document.querySelectorAll('.tab[hidden] .right .down .pane').length"), 2);
     assert.equal(readFileSync(join(root, 'app folder', 'runs'), 'utf8'), 'x');
     assert.equal(await js("document.getElementById('ask').open"), false);
-    assert.equal(await js("document.querySelector('#list-tabs [aria-selected=true]').firstChild.data"), 'More');
+    await js("document.querySelector('#views details:last-child summary').click()");
     await until(() => js("!!document.querySelector('#views .fold[aria-expanded=false]')"));
     assert.equal(await js("document.querySelector('#views details:last-child .filters input').value"), '');
     assert.equal(await js("document.querySelector('#views .values input').checked"), true);
