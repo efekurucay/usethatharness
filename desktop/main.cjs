@@ -5,7 +5,7 @@ const { pathToFileURL } = require('node:url');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const pty = require('node-pty');
-const { browser, allowed } = require('./browser.cjs');
+const { browser, allowed, keptProfile } = require('./browser.cjs');
 const execute = promisify(execFile);
 // In the Windows package uth.exe is beside the folder of the app, and Node.js for the terminal host in it.
 const packaged = app.isPackaged && process.platform === 'win32';
@@ -121,7 +121,8 @@ function createWorkspace(root, initial = {}, connectPreview) {
   };
   const pages = new Map();
   const preview = browser(win, notify);
-  connectPreview?.(win, preview.openLocal);
+  // The embedding application can take over links of the project's pages.
+  const link = connectPreview?.(win, preview.openLocal, keptProfile());
   const invoke = (key, fn) =>
     ipcMain.handle(key, (e, ...args) => {
       if (!trusted(e)) throw Error('Unexpected sender');
@@ -501,7 +502,7 @@ function createWorkspace(root, initial = {}, connectPreview) {
       pages.get(id)?.close();
       pages.delete(id);
     } else if (!pages.has(id) && /^http:\/\//i.test(url) && allowed(url)) {
-      const page = browser(win, () => {}, true);
+      const page = browser(win, () => {}, true, link);
       pages.set(id, page);
       page.act('go', url);
     }

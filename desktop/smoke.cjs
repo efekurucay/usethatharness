@@ -367,9 +367,10 @@ async function run() {
   shell.openExternal = async (address) => outside.push(address);
   const copying = "window.open('https://example.com/a');window.open('http://127.0.0.1/a');navigator.permissions.query({name:'clipboard-write'}).then((p)=>p.state)";
   assert.equal(await local.webContents.executeJavaScript(copying), 'granted');
-  assert.equal(await page.executeJavaScript(copying), 'denied');
+  assert.equal(await page.executeJavaScript("navigator.permissions.query({name:'clipboard-write'}).then((p)=>p.state)"), 'denied');
   await until(() => outside.length);
   assert.deepEqual(outside, ['https://example.com/a']);
+  await require('./test.cjs').browsing({ page, url, js, until, outside });
   assert.equal(await js("document.querySelector('.tab-button.current').title"), 'Local page');
   assert(win.contentView.children[0].getVisible());
   assert.equal(local.getBounds().width, await js("Math.floor(document.getElementById('terminal').getBoundingClientRect().width)"));

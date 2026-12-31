@@ -328,7 +328,7 @@ export const takesDrafts = (pane) => !pane.done && !!pane.id && !!pane.term?.mod
 /** A second terminal of an action has a number after the name of the first. */
 const base = (name) => name.replace(/^(row-[0-9a-f]{24})-\d+$/, '$1');
 
-export function createRail({ api, openPage, openPane, shell, start, sessionPanes, focus, fail, say, enterSpace, changed }) {
+export function createRail({ api, openPage, openPane, shell, start, sessionPanes, focus, fail, say, browse, enterSpace, changed }) {
   const sessions = new Map();
   const rows = new Map();
   const loaders = new Map();
@@ -703,7 +703,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       ...offers(view, row).map(({ title, runs, go }) => ({ label: runs ? 'Go to ' + title : title, go })),
       ...(row.cwd ? [{ label: 'New shell', go: () => shell(undefined, contextOf(view, row)).catch(fail) }] : []),
       {},
-      ...(row.links ?? []).map(({ title, url }) => ({ label: title, go: () => api.link(url) })),
+      ...(row.links ?? []).map(({ title, url }) => ({ label: title, go: () => browse(url) })),
       ...(row.cwd ? [{ label: 'Open folder', go: () => api.folder(row.cwd).catch(fail) }] : []),
       ...copies(row),
       {},

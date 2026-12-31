@@ -271,6 +271,29 @@ module.exports.agents = async function ({ root, js, until, menu }) {
   console.log('Several agents, names, terminal menu and notes PASS');
 };
 
+/** The browser beside the terminals keeps sign-ins, and is where the links of a row open. */
+module.exports.browsing = async function ({ page, url, js, until, outside }) {
+  const assert = require('node:assert/strict');
+  const { session } = page;
+  await page.executeJavaScript("document.cookie = 'signed=in'");
+  await until(async () => (await session.cookies.get({ url, name: 'signed' }))[0]?.expirationDate > Date.now() / 1000 + 86400);
+  assert(session.isPersistent());
+  session.protocol.handle('https', (request) => new Response('At ' + request.url));
+  await page.executeJavaScript("window.open('https://tracker.test/new')");
+  await until(() => page.getURL() === 'https://tracker.test/new');
+  await page.executeJavaScript("location.href = 'http://tracker.test/plain'").catch(() => {});
+  await until(() => page.getURL() === 'https://tracker.test/plain');
+  await until(() => js("document.getElementById('url').value === 'https://tracker.test/plain' && !document.getElementById('outside').disabled"));
+  const before = outside.length;
+  await js("document.getElementById('outside').click()");
+  await until(() => outside.length === before + 1);
+  assert.equal(outside.pop(), 'https://tracker.test/plain');
+  session.protocol.unhandle('https');
+  await js(`workspace.browser('go', ${JSON.stringify(url)})`);
+  await until(() => page.getURL() === url);
+  console.log('Kept sign-ins, links and the way out PASS');
+};
+
 module.exports.filters = async function ({ root, js, until, wc }) {
   const assert = require('node:assert/strict');
   const scope = "document.querySelector('#views details:last-child')";

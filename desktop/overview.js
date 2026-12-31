@@ -1,12 +1,12 @@
 import { badge, element, icon, labelStatus } from './views.js';
 const api = window.workspace;
 const page = document.getElementById('overview');
-let markdown;
+let markdown, browse;
 
 function link(text, url, className = 'link') {
   const button = element('button', text, className);
   button.title = url;
-  button.onclick = () => api.link(url);
+  button.onclick = () => browse(url);
   return button;
 }
 function card(className, title, about) {
@@ -124,7 +124,7 @@ function parts({ title, text, steps = [], items }) {
         line.append(node);
       }
     } else line.append(element('span', text));
-    if (url) line.onclick = () => api.link(url);
+    if (url) line.onclick = () => browse(url);
     table.append(line);
   }
   section.append(table);
@@ -223,7 +223,8 @@ function notes(key, { title, items }, sender) {
 }
 
 /** What stands where terminals would: how it is going, and what can be started or answered there. */
-export function createOverview({ fail, again }) {
+export function createOverview({ fail, again, browse: open }) {
+  browse = open;
   const drawn = new Map();
   import('./editor.bundle.js').then((bundle) => {
     ({ markdown } = bundle);

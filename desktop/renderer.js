@@ -396,7 +396,7 @@ function panel(show) {
   if (!show) {
     $('hint').textContent = initialHint;
     api.browser('close').catch(fail);
-    for (const key of ['reload', 'back', 'forward']) $(key).disabled = true;
+    for (const key of ['reload', 'back', 'forward', 'outside']) $(key).disabled = true;
     term?.focus();
   } else $('url').focus();
 }
@@ -419,6 +419,7 @@ $('save').onclick = async () => {
     $('save').disabled = false;
   }
 };
+$('outside').onclick = () => api.link($('url').value);
 $('close').onclick = () => panel(false);
 $('toggle').onclick = () => panel(document.body.classList.contains('closed'));
 $('refresh').onclick = () => refresh().catch(fail);
@@ -602,9 +603,11 @@ async function setupAppearance() {
 }
 async function load() {
   if (api.appearance) await setupAppearance();
-  show = createOverview({ fail, again: drawOverview });
+  // Beside the terminals, where the sign-ins are kept.
+  const browse = (url) => (/^https:/i.test(url) ? go(url).catch(fail) : api.link(url));
+  show = createOverview({ fail, browse, again: drawOverview });
   if (api.view) {
-    rail = createRail({ api, enterSpace, openPage, openPane, shell, start, sessionPanes, focus, fail, say: message,
+    rail = createRail({ api, enterSpace, openPage, openPane, shell, start, sessionPanes, focus, fail, browse, say: message,
       changed() {
         drawOverview();
         files?.select(rail.about()?.context ?? (active?.context?.view ? active.context : undefined));
@@ -621,7 +624,7 @@ async function load() {
       if (m.url && document.activeElement !== $('url')) $('url').value = m.url;
       $('back').disabled = !m.back;
       $('forward').disabled = !m.forward;
-      $('reload').disabled = false;
+      $('reload').disabled = $('outside').disabled = false;
     }
     if (m.type === 'error') message(m.text, true);
     if (m.type === 'sessions') {

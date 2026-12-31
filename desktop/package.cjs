@@ -25,7 +25,15 @@ if (mac) {
   cpSync(dist, desktop, { recursive: true });
   for (const name of readdirSync(join(desktop, 'locales')))
     if (name !== 'en-US.pak') rmSync(join(desktop, 'locales', name));
-  renameSync(join(desktop, 'electron.exe'), join(desktop, 'uth-workspace.exe'));
+  // The browser keeps sign-ins. This has Electron encrypt them for the Windows account.
+  const program = readFileSync(join(desktop, 'electron.exe'));
+  const mark = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX');
+  const at = program.indexOf(mark) + mark.length;
+  // After the mark: a version, how many switches there are, then one digit each. The second is for cookies.
+  if (at < mark.length || program[at] !== 1 || program[at + 1] < 2 || program[at + 3] !== 0x30) throw Error('Unknown Electron switches');
+  program[at + 3] = 0x31;
+  writeFileSync(join(desktop, 'uth-workspace.exe'), program);
+  rmSync(join(desktop, 'electron.exe'));
 }
 rmSync(join(resources, 'default_app.asar'));
 mkdirSync(app);

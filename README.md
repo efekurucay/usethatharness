@@ -414,7 +414,7 @@ Run `uth workspace desktop` from a project. Inspect the command by hovering over
 
 Open **Search** to go to a row or terminal, and type to find actions and window commands too. Use the arrow keys and Enter to select, or Escape to cancel. Check probes readiness. Open another project uses the system folder picker and starts the same host in the chosen trusted project without requesting a layout. The original window stays open.
 
-The sidebar folds below 1050 pixels until you toggle it manually. Your choice lasts for the window. Double-click the browser divider to reset its width. Closing the browser unloads the page.
+The sidebar folds below 1050 pixels until you toggle it manually. Your choice lasts for the window. Double-click the browser divider to reset its width. Closing the browser unloads the page. Links of a row open in it. It keeps its sign-ins until the site ends them, also after a restart; the packaged Windows application has them encrypted for the Windows account. The arrow beside the address opens the page in your default browser, for a sign-in that refuses to run inside an application.
 
 Drag an internal divider to resize its pair, or double-click to equalize it. In tmux mode each split attaches to a separate project session. Closing a pane or tab ends its session, and asks first unless it is a shell at an empty prompt. Closing the window detaches. Use `--session` for a single live session or `--restore` for the saved split layout.
 
@@ -424,7 +424,7 @@ Set `UTH_DIRECT_PTY=1` to use window-local terminals on either platform. Closing
 
 On macOS with tmux, agents can start a service with `uth workspace open dev`, check readiness, then launch `uth workspace desktop --session dev --url http://127.0.0.1:3000` with the actual session and address. A successful launcher exit acknowledges the request only. Keep sensitive addresses out of command lines. Use **Find local URL** to fill the first visible loopback address, then review it and press Enter. Only open trusted pages. The browser accepts HTTPS and loopback HTTP and can access local services.
 
-Drag the separator or use its arrow keys. Closing the browser discards the page and gives the terminal its space. The in-memory browser profile is shared across previews until the app exits. See [desktop measurements](experiments/ghostty.md#desktop-smoke-test).
+Drag the separator or use its arrow keys. Closing the browser discards the page and gives the terminal its space. The browser profile is shared across previews and kept. See [desktop measurements](experiments/ghostty.md#desktop-smoke-test).
 
 ### Rust desktop preview
 
