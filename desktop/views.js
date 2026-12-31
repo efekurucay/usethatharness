@@ -825,6 +825,15 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
             menuOf(name, row, keyboard ? { x: left + 16, y: bottom } : undefined).catch(fail);
           };
           card.append(show);
+          // What has no folder yet is told by the one thing that can be done with it.
+          const [first, ...others] = row.actions.filter((action) => !action.menu);
+          if (!row.cwd && !view.icon) card.classList.add('away');
+          if (!row.cwd && !view.icon && first && !first.page && !others.length) {
+            const go = element('button', first.title, 'go');
+            go.setAttribute('aria-label', first.title + ' ' + row.title);
+            go.onclick = () => Promise.resolve(enter(keyOf(name, row.id))).then(() => begin(name, row, first)).catch(fail);
+            card.append(go);
+          }
           items.push({ row, tag, card, marks });
         }
         needed = items.some(({ row }) => row.needs);
@@ -835,8 +844,9 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
         rows.set(group, { name, items, title: view.title });
         // One just made is what comes next.
         if (fresh?.name === name && fresh.until > Date.now() && before) {
-          const known = new Set(before.items.map(({ row }) => row.id));
-          const made = items.find(({ row }) => !known.has(row.id));
+          // A row can have been there without a folder.
+          const known = new Map(before.items.map(({ row }) => [row.id, row.cwd]));
+          const made = items.find(({ row }) => !known.has(row.id) || (row.cwd && !known.get(row.id)));
           if (made) {
             fresh = undefined;
             enter(keyOf(name, made.row.id)).catch(fail);

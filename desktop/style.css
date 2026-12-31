@@ -628,13 +628,6 @@ aside p {
 aside article {
   margin-bottom: 2px;
 }
-/* A second list holds what can wait, so its rows are shorter. */
-#views details ~ details .title {
-  padding-block: 6px;
-}
-#views details ~ details .title strong {
-  -webkit-line-clamp: 1;
-}
 .title {
   width: 100%;
   height: auto;
@@ -722,6 +715,72 @@ aside article {
   content: '·';
   margin: 0 5px;
   color: var(--muted);
+}
+/* What is on this computer is a card. What only waits is a plain line below the cards. */
+#views article:not(.away) > .title {
+  margin-bottom: 6px;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--raised);
+}
+#views article:not(.away) > .title:hover {
+  border-color: var(--edge);
+}
+#views article:not(.away) > .title strong {
+  color: var(--text);
+  font-weight: 600;
+}
+#views article:not(.away)[aria-current] > .title {
+  border-color: var(--accent);
+  background: var(--highlight);
+}
+#views .away {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+#views .away[hidden] {
+  display: none;
+}
+.away > .title {
+  grid-area: 1 / 1 / 2 / 3;
+  padding-block: 6px;
+}
+.away:has(.go):is(:hover, :focus-within, [aria-current]) > .title {
+  padding-right: 66px;
+}
+/* Beside every line it would take the room of the words. The keyboard still reaches it. */
+.away:not(:hover, :focus-within, [aria-current]) > .go {
+  opacity: 0;
+}
+.away:not([aria-current], [data-open]) > .title strong {
+  color: var(--muted);
+  font-weight: 400;
+}
+.away > .title strong {
+  -webkit-line-clamp: 1;
+}
+.away .go {
+  grid-area: 1 / 2;
+  height: 24px;
+  max-width: 120px;
+  margin-right: 8px;
+  padding: 0 9px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--chrome);
+  color: var(--accent);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.away .go:hover {
+  border-color: var(--accent);
+}
+#views article:not(.away) + .away {
+  margin-top: 8px;
 }
 .title .parts > span {
   display: inline-flex;

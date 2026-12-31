@@ -294,6 +294,10 @@ module.exports.filters = async function ({ root, js, until, wc }) {
   assert(await run('return toggle.hidden'));
   await load(rows);
   assert(await run('return !toggle.hidden && !get(".fold")'));
+  // One without a folder offers the only thing to do with it, one with a folder does not.
+  await load([{ id: 'here', title: 'Here', cwd: '.', actions: [{ title: 'Go', run: 'check' }] }, { id: 'there', title: 'There', actions: [{ title: 'Go', run: 'check' }] }]);
+  assert.deepEqual(await run("return all('.go').map((one) => one.ariaLabel)"), ['Go There']);
+  await load(rows);
   const tags = [{ title: 'Stage', text: 'Ready' }, { title: 'Area', text: 'Web' }];
   const grouped = [
     { id: 'a', group: 'First', title: 'İzmir ' + 'words '.repeat(20), tags },
