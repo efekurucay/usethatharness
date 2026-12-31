@@ -410,7 +410,9 @@ pub(super) fn confirm(dir: &Path, argv: &[String]) -> Result<serde_json::Value> 
             })
             && items.len() <= 32
             && items.iter().all(|item| {
-                item.as_object().is_some_and(|o| o.len() == 2)
+                item.as_object().is_some_and(|o| {
+                    o.keys().all(|k| matches!(k.as_str(), "title" | "text" | "chosen"))
+                }) && item.get("chosen").is_none_or(Value::is_boolean)
                     && nonblank(&item["title"])
                     && item["text"].is_string()
             })

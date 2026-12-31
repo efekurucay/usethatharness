@@ -1614,7 +1614,7 @@ dialog::backdrop {
   background: light-dark(#13203440, #0006);
 }
 #ask {
-  width: min(420px, 90vw);
+  width: min(460px, 90vw);
   max-height: 84vh;
   overflow-wrap: anywhere;
 }
@@ -1665,6 +1665,23 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+/* What an option would do stands beside it, so each has a line of its own. */
+#ask fieldset:has(small) {
+  display: grid;
+  gap: 0;
+}
+#ask fieldset:has(small) label {
+  display: grid;
+  grid-template-columns: 14px 72px minmax(0, 1fr);
+  gap: 10px;
+  min-height: 34px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+#ask fieldset small {
+  color: var(--muted);
+  font-size: 12px;
 }
 #ask input[type='checkbox'] {
   flex: none;

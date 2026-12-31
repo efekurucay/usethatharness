@@ -2814,6 +2814,7 @@ fn workspace_confirm_uses_the_row_and_checks_the_reply_without_running() {
     assert!(!c.cmd().args(&args[..3]).output().unwrap().status.success());
     for reply in [
         json!({"ok":true,"items":[{"title":"Item","text":"A & B"}],"reasons":[]}),
+        json!({"ok":true,"items":[{"title":"Item","text":"New","chosen":false}],"reasons":[]}),
         json!({"ok":false,"text":"Blocked","items":[],"reasons":["Wait"]}),
     ] {
         fs::write(folder.join("reply"), reply.to_string()).unwrap();
@@ -2830,6 +2831,8 @@ fn workspace_confirm_uses_the_row_and_checks_the_reply_without_running() {
         json!({"ok":true,"text":null,"items":[],"reasons":[]}).to_string(),
         json!({"ok":true,"items":[{"title":"x","text":1}],"reasons":[]}).to_string(),
         json!({"ok":true,"items":[],"reasons":[false]}).to_string(),
+        json!({"ok":true,"items":[{"title":"x","text":"y","chosen":1}],"reasons":[]}).to_string(),
+        json!({"ok":true,"items":[{"title":"x","text":"y","other":1}],"reasons":[]}).to_string(),
         json!({"ok":true,"items":vec![json!({"title":"x","text":"y"});33],"reasons":[]}).to_string(),
         json!({"ok":true,"items":[],"reasons":vec!["x";33]}).to_string(),
         json!({"ok":true,"items":[],"reasons":[],"text":"x".repeat(262144)}).to_string(),

@@ -98,7 +98,13 @@ async function run() {
           argv: ['node', '-e', 'console.log(process.argv[1])', JSON.stringify({ rows: [{ id: 'tool', title: 'Tool', page: url + 'tool', needs: 'Look' }] })],
         },
       },
-      $panels: [{ title: 'Build <local>', actions: ['watch', 'check', 'apply'] }],
+      $panels: [{ title: 'Build <local>', actions: ['watch', 'check', 'apply', 'branch'] }],
+      branch: {
+        description: 'Branch',
+        argv: ['node', '-e', "require('fs').writeFileSync('branched', process.argv[1])", '{parts}'],
+        inputs: [{ name: 'parts', title: 'Parts', options: ['a', 'b'], many: true }],
+        confirm: ['node', '-e', "setTimeout(() => console.log(JSON.stringify({ ok: true, reasons: [], items: [{ title: 'a', text: 'New <b>', chosen: false }, { title: 'b', text: 'Continues', chosen: true }] })), 500)"],
+      },
       apply: {
         description: 'Apply changes',
         confirm: ['node', '-e', `

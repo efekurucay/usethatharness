@@ -363,6 +363,18 @@ module.exports.confirmation = async function ({ root, js, until, wc }) {
   const cancel = "document.querySelector('#ask button').click()";
   const submit = "document.querySelector('#ask form').requestSubmit()";
   const ready = () => until(() => js(buttons + ".includes('Apply changes')"));
+  // A form tells what the check found beside each option.
+  await js("document.querySelector('#panels [data-name=branch] button').click()");
+  const about = "[...document.querySelectorAll('#ask fieldset small')].map((one) => one.textContent)";
+  assert.deepEqual(await js(about), ['Checking…', 'Checking…']);
+  await js(submit);
+  assert(await js(dialog + '.open'), 'nothing starts before the check');
+  await until(() => js("!document.querySelector('#ask button:last-child').disabled"));
+  assert.deepEqual(await js(about), ['New <b>', 'Continues']);
+  assert.deepEqual(await js("[...document.querySelectorAll('#ask fieldset input')].map((one) => one.checked)"), [false, true]);
+  await js(submit);
+  await until(() => existsSync(join(root, 'branched')));
+  assert.equal(readFileSync(join(root, 'branched'), 'utf8'), 'b');
   answer('slow');
   assert(await js(start + "; " + dialog + ".open && " + dialog + ".textContent.includes('Checking…')"));
   await js(submit + '; ' + cancel);

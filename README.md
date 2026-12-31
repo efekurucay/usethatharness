@@ -212,7 +212,7 @@ Set `"add": "new-item"` in a project view to show that action as a button below 
 
 An action started from a row can take the ID of that row as `{row}` in its `argv`. Set `"adds": "items"` when it makes a row in another view. Actions that add a row keep their terminal out of sight while they run, close it when they end well and select the new row. A failure shows the terminal. **Show details** does so at any time.
 
-To ask for approval in Electron, set `"confirm": ["mytool", "preview", "{row}"]` on the action. Supply a read-only command that runs in the action's directory. Both commands accept `{row}` in arguments only. Inspect the preview with `uth workspace confirm <name> [--view V --row R]`. It has 60 seconds to print one JSON object up to 256 KiB, with optional `text` and up to 32 entries each in `items` and `reasons`.
+To ask for approval in Electron, set `"confirm": ["mytool", "preview", "{row}"]` on the action. Supply a read-only command that runs in the action's directory. With `inputs` the form shows the reply: an item titled like an option tells beside it what choosing it would do, and its optional `chosen` ticks or clears it. Both commands accept `{row}` in arguments only. Inspect the preview with `uth workspace confirm <name> [--view V --row R]`. It has 60 seconds to print one JSON object up to 256 KiB, with optional `text` and up to 32 entries each in `items` and `reasons`.
 
 ```json
 {"ok":true,"text":"Review the changes","items":[{"title":"Item","text":"Archive this row"}],"reasons":[]}

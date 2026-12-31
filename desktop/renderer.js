@@ -272,13 +272,16 @@ async function start(name, context, inputs) {
   const run = name.replace(/-\d+$/, '');
   if (!context && !data.actions[name] && data.actions[run]?.many) context = { run };
   const task = data.actions[context?.run ?? name];
-  if (task.confirm) {
-    if (!api.confirm) throw Error('Use Electron for actions with confirmation.');
-    if (!(await confirmAction(task.description, () => api.confirm(name, context)))) return;
+  const check = task.confirm && (() => api.confirm(name, context));
+  if (check && !api.confirm) throw Error('Use Electron for actions with confirmation.');
+  const asks = !inputs && task.inputs?.length;
+  // A form shows itself what the check finds.
+  if (check && !asks) {
+    if (!(await confirmAction(task.description, check))) return;
   }
-  if (!inputs && task.inputs?.length) {
+  if (asks) {
     if (!api.view) throw Error('Use Electron or the CLI for actions with inputs.');
-    inputs = await ask([task.description, task.row && context?.rowId].filter(Boolean).join(' '), task.inputs);
+    inputs = await ask([task.description, task.row && context?.rowId].filter(Boolean).join(' '), task.inputs, undefined, check);
     layout();
     if (!inputs) return;
   }

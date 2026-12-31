@@ -75,11 +75,15 @@ export function confirmAction(title, check) {
   });
 }
 
-/** Asks for what an action needs. Gives null when the person changes their mind. */
-export function ask(title, inputs, submit = 'Start') {
+/**
+ * Asks for what an action needs. Gives null when the person changes their mind. A check tells first
+ * what each option would do, and nothing starts before it has.
+ */
+export function ask(title, inputs, submit = 'Start', check) {
   const dialog = $('ask');
   const form = dialog.querySelector('form');
   const values = {};
+  const choices = new Map();
   const fields = inputs.map(({ name, title, placeholder = '', options, many, value = '' }) => {
     const field = element(many ? 'fieldset' : 'label');
     field.append(element(many ? 'legend' : 'span', title));
@@ -89,8 +93,13 @@ export function ask(title, inputs, submit = 'Start') {
         const box = element('input');
         box.type = 'checkbox';
         box.checked = true;
+        // What is ticked can still change until the check has answered.
+        box.disabled = !!check;
         line.append(box, option);
+        const about = element('small', check && 'Checking…');
+        if (check) line.append(about);
         field.append(line);
+        choices.set(option, { box, about });
         return { box, option };
       });
       const read = () => {
@@ -101,6 +110,11 @@ export function ask(title, inputs, submit = 'Start') {
         boxes[0].box.setCustomValidity(values[name] ? '' : 'Choose at least one');
       };
       field.onchange = read;
+      field.told = (items) => {
+        for (const { box } of boxes) box.disabled = false;
+        for (const { title, chosen } of items) if (chosen != null && choices.has(title)) choices.get(title).box.checked = chosen;
+        read();
+      };
       read();
       return field;
     }
@@ -122,7 +136,9 @@ export function ask(title, inputs, submit = 'Start') {
   const cancel = element('button', 'Cancel');
   cancel.type = 'button';
   const buttons = element('div');
-  buttons.append(cancel, element('button', submit));
+  const go = element('button', submit);
+  go.disabled = !!check;
+  buttons.append(cancel, go);
   form.replaceChildren(element('h2', title), ...fields, buttons);
   return new Promise((resolve) => {
     // Answered here and not by the event of closing, which can come when the next question is open already.
@@ -133,10 +149,27 @@ export function ask(title, inputs, submit = 'Start') {
     cancel.onclick = () => end(null);
     form.onsubmit = (event) => {
       event.preventDefault();
-      end(values);
+      if (!go.disabled) end(values);
     };
     dialog.onclose = () => dialog.open || resolve(null);
     dialog.showModal();
+    check?.()
+      .catch(() => null)
+      .then((result) => {
+        // Another question can occupy the same dialog by the time the check finishes.
+        if (!dialog.open || !go.isConnected) return;
+        const { ok, text, items, reasons } = result ?? { ok: false, items: [], reasons: ['Could not check this action.'] };
+        for (const { about } of choices.values()) about.textContent = '';
+        for (const item of items) {
+          const choice = choices.get(item.title);
+          if (choice) choice.about.textContent = item.text;
+          else buttons.before(element('strong', item.title), element('p', item.text));
+        }
+        for (const field of fields) field.told?.(items);
+        if (text) buttons.before(element('p', text));
+        if (!ok) for (const reason of reasons) buttons.before(element('p', reason));
+        go.disabled = !ok;
+      });
     // The page beside the terminals would cover it.
     window.dispatchEvent(new Event('resize'));
   });
