@@ -38,7 +38,7 @@ writeFileSync(join(app, 'editor-LICENSES.txt'), [...bundled].sort().map((name) =
   return name + '\n\n' + readFileSync(join(dir, readdirSync(dir).find((file) => /^licen[cs]e/i.test(file))), 'utf8');
 }).join('\n\n'));
 const own = ['index.html', 'style.css', 'package.json', 'package-lock.json', ...(mac ? ['host/screen.js', 'client/program.ts'] : ['client', 'host'])];
-const scripts = ['entry.cjs', 'main.cjs', 'browser.cjs', 'preload.cjs', 'panes.js', 'renderer.js', 'term.js', 'views.js', 'ask.js'];
+const scripts = ['entry.cjs', 'main.cjs', 'browser.cjs', 'preload.cjs', 'panes.js', 'renderer.js', 'term.js', 'views.js', 'overview.js', 'ask.js'];
 for (const name of [...own, ...scripts, 'files.cjs', 'files.js', 'editor.bundle.js'])
   cpSync(join(__dirname, name), join(app, name), { recursive: true });
 const foreign = new RegExp(

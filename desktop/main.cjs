@@ -256,9 +256,13 @@ function createWorkspace(root, initial = {}, connectPreview) {
       throw Error('Project view unavailable');
     });
   });
+  /** One more terminal of an action has a number after the name of the first. */
+  const another = (name, context) => !!context && (context.view ? /^row-[0-9a-f]{24}-\d+$/.test(name) : name !== context.run);
   function actionArgs(name, context) {
     if (!valid(name)) throw Error('Invalid action');
     if (!context) return [name];
+    // Another terminal of an action that needs no row.
+    if (!context.view && !context.rowId && valid(context.run)) return [context.run];
     if (!valid(context.run) || !valid(context.view) || typeof context.rowId !== 'string')
       throw Error('Invalid row action');
     return [context.run, '--view', context.view, '--row=' + context.rowId];
@@ -294,7 +298,7 @@ function createWorkspace(root, initial = {}, connectPreview) {
       if (mode !== 'attach' && !sessions.runs(name)) {
         const { file, args } = program(shell ? 'powershell' : cli);
         const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^ELECTRON_/i.test(key)));
-        await sessions.open(name, { file, args: [...args, ...(shell ? POWERSHELL : ['workspace', 'run', ...action])], cwd: folder, env }, cols, rows, context && { view: context.view, rowId: context.rowId, run: context.run });
+        await sessions.open(name, { file, args: [...args, ...(shell ? POWERSHELL : ['workspace', 'run', ...action])], cwd: folder, env }, cols, rows, context?.view && { view: context.view, rowId: context.rowId, run: context.run });
       }
       if (closing || win.isDestroyed()) return;
       notify({ type: 'attached', name, id });
@@ -304,7 +308,7 @@ function createWorkspace(root, initial = {}, connectPreview) {
     // A tmux attachment reports detachment, not the exit code of the confirmed command.
     const foreground = direct || mode === 'confirmed';
     if (!foreground && mode !== 'attach') {
-      const result = await call('open', ...(shell ? ['--shell', ...(context?.cwd ? ['--cwd=' + context.cwd] : []), name] : ['--hold', ...action]));
+      const result = await call('open', ...(shell ? ['--shell', ...(context?.cwd ? ['--cwd=' + context.cwd] : []), name] : ['--hold', ...(another(name, context) ? ['--as=' + name] : []), ...action]));
       if (result.started !== name) throw Error('Session name mismatch');
     }
     if (closing || win.isDestroyed()) return;
@@ -462,6 +466,7 @@ function createWorkspace(root, initial = {}, connectPreview) {
     const problem = await system.openPath(folder);
     if (problem) throw Error(problem);
   });
+  invoke('paste', () => clipboard.readText());
   // Of the system, because a page beside the terminals would cover one of ours. Gives the place of the choice.
   invoke('menu', (labels, point) => {
     const items = labels.map((label, place) => ({ label, place })).filter(({ label }, i, all) =>
@@ -476,6 +481,11 @@ function createWorkspace(root, initial = {}, connectPreview) {
           const last = template.at(-1);
           if (last?.submenu && last.label === label[0]) last.submenu.push(entry(label[1]));
           else template.push({ label: label[0], submenu: [entry(label[1])] });
+        } else if (typeof label === 'object') {
+          // The keys are told here and heard by the page.
+          const { text, keys, checked } = label;
+          template.push({ ...entry(text), ...(keys && { accelerator: keys, registerAccelerator: false }),
+            ...(checked !== undefined && { type: 'checkbox', checked }) });
         } else template.push(entry(label));
       }
       Menu.buildFromTemplate(template).popup({

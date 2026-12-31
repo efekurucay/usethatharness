@@ -2669,6 +2669,63 @@ fn workspace_view_refresh_and_needs() {
 }
 
 #[test]
+fn workspace_view_checks_parts_and_notes() {
+    let c = Case::new("view-parts");
+    let argv = [
+        node_path(),
+        "-e".into(),
+        "process.stdout.write(require('fs').readFileSync('rows.json'))".into(),
+    ];
+    let manifest = serde_json::json!({"$views":{"items":{"title":"Items","argv":argv}},
+        "agent":{"description":"Agent","argv":["node"],"many":true},
+        "once":{"description":"Once","argv":["node"]}});
+    fs::write(c.0.join("uth.workspace.json"), manifest.to_string()).unwrap();
+    let actions = &c.call(&["workspace", "list"])["actions"];
+    assert_eq!(actions["agent"]["many"], true);
+    assert_eq!(actions["once"]["many"], Value::Null);
+
+    let view = ["workspace", "view", "items"];
+    let good = serde_json::json!({"id":"a","title":"A",
+        "parts":{"title":"Repositories","text":"1 of 1","steps":["Pushed","Merged"],"items":[
+            {"title":"api","text":"Merged","tone":"done","step":2,"note":"1 file","url":"https://example.com/1"}]},
+        "notes":{"title":"Review","intro":"Check\nthese","items":[
+            {"id":"1","title":"Bug","text":"Two\nlines","status":{"text":"Major","tone":"waiting"},
+             "place":"src/a.rs:1","from":"api","url":"https://example.com/2","send":"First"}]}});
+    let save = |row: &Value| {
+        let data = serde_json::json!({ "rows": [row] });
+        fs::write(c.0.join("rows.json"), data.to_string()).unwrap();
+    };
+    save(&good);
+    let read = c.call(&view)["rows"][0].clone();
+    assert_eq!(read["parts"], good["parts"]);
+    assert_eq!(read["notes"], good["notes"]);
+    let note = &good["notes"]["items"][0];
+    for (at, bad) in [
+        ("/parts", Value::Null),
+        ("/parts/items", serde_json::json!([])),
+        ("/parts/steps", serde_json::json!(vec!["x"; 9])),
+        ("/parts/items/0/step", 3.into()),
+        ("/parts/items/0/tone", "blue".into()),
+        ("/parts/items/0/title", "a\n".into()),
+        ("/parts/items/0/url", "http://example.com".into()),
+        ("/notes", Value::Null),
+        ("/notes/items", serde_json::json!([note, note])),
+        ("/notes/items/0/id", " ".into()),
+        ("/notes/items/0/status", serde_json::json!({"text":"Major"})),
+        ("/notes/items/0/url", "javascript:alert(1)".into()),
+        ("/notes/items/0/place", "a\nb".into()),
+    ] {
+        let mut row = good.clone();
+        *row.pointer_mut(at).unwrap() = bad;
+        save(&row);
+        assert!(
+            !c.cmd().args(view).output().unwrap().status.success(),
+            "{at}"
+        );
+    }
+}
+
+#[test]
 fn workspace_view_checks_rows_and_rereads_before_launch() {
     let c = Case::new("view");
     let node = node_path();

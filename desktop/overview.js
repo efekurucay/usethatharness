@@ -1,0 +1,242 @@
+import { badge, element, icon, labelStatus, mark } from './views.js';
+const api = window.workspace;
+const page = document.getElementById('overview');
+let markdown;
+
+function link(text, url, className = 'link') {
+  const button = element('button', text, className);
+  button.title = url;
+  button.onclick = () => api.link(url);
+  return button;
+}
+function card(className, title, about) {
+  const section = element('div', null, className);
+  const head = element('div', null, 'head');
+  head.append(element('h2', title));
+  if (about) head.append(element('span', about));
+  section.append(head);
+  return section;
+}
+
+function sessions(live) {
+  const section = card('sessions', 'Sessions');
+  for (const { title, mark: run, state, message, go } of live) {
+    const button = element('button', null, 'session');
+    const now = element('small');
+    badge(now, state, message, state === 'idle' ? 'Idle' : undefined);
+    button.append(icon(run), element('strong', title), element('span', message), now);
+    button.onclick = go;
+    section.append(button);
+  }
+  return section;
+}
+
+function starts(list) {
+  const line = element('div', null, 'start');
+  for (const { title, mark: run, go } of list) {
+    const button = element('button');
+    if (run) button.append(icon(run));
+    button.append(title);
+    button.onclick = go;
+    line.append(button);
+  }
+  return line;
+}
+
+function parts({ title, text, steps = [], items }) {
+  const section = card('parts', title, text);
+  for (const { title, text, tone, step, note, url } of items) {
+    const line = element('div', null, 'part');
+    line.dataset.tone = tone;
+    const said = element('span');
+    said.append(url ? link(text, url) : text);
+    if (note) said.append(element('small', note));
+    line.append(mark(tone), element('strong', title), said);
+    if (steps.length) {
+      const way = element('div', null, 'steps');
+      way.title = steps.map((name, i) => (i < step ? '✓ ' : '– ') + name).join('\n');
+      way.append(...steps.map((_, i) => element('i', null, i < step ? 'taken' : '')));
+      line.append(way);
+    }
+    section.append(line);
+  }
+  return section;
+}
+
+function facts(list, title) {
+  const section = card('facts', title);
+  const table = element('dl');
+  for (const { title, text, url, state } of list) {
+    const value = element('dd', url ? null : text);
+    if (state) value.dataset.state = state;
+    if (url) value.append(link(text, url));
+    table.append(element('dt', title), value);
+  }
+  section.append(table);
+  return section;
+}
+
+/** Kept while the row is on screen again and again: what is left out, and what is read in full. */
+const left = new Map();
+const opened = new Set();
+function notes(key, { title, items }, sender) {
+  const out = left.get(key) ?? left.set(key, new Set()).get(key);
+  for (const id of out) if (!items.some((one) => one.id === id)) out.delete(id);
+  const chosen = () => items.filter(({ id }) => !out.has(id));
+  const section = card('notes', title, items.length + ' open');
+  const head = section.firstChild;
+  const all = element('input');
+  all.type = 'checkbox';
+  all.title = 'Choose all';
+  all.setAttribute('aria-label', all.title);
+  head.prepend(all);
+  const boxes = [];
+  let send = element('div');
+  head.append(send);
+  function count() {
+    all.checked = !out.size;
+    all.indeterminate = !!out.size && out.size < items.length;
+    const next = sender(chosen);
+    send.replaceWith(next);
+    send = next;
+  }
+  all.onchange = () => {
+    out.clear();
+    if (!all.checked) for (const { id } of items) out.add(id);
+    for (const { box, id } of boxes) box.checked = !out.has(id);
+    count();
+  };
+  for (const { id, title, text, status, from, place, url } of items) {
+    const note = element('article');
+    const top = element('label');
+    const box = element('input');
+    box.type = 'checkbox';
+    box.checked = !out.has(id);
+    box.onchange = () => {
+      if (box.checked) out.delete(id);
+      else out.add(id);
+      count();
+    };
+    boxes.push({ box, id });
+    const name = element('strong', title);
+    top.append(box, name);
+    labelStatus(name, status);
+    if (status) name.append(name.firstChild);
+    const bar = element('div', null, 'bar');
+    bar.append(top);
+    if (from) bar.append(url ? link(from, url) : element('span', from));
+    note.append(bar);
+    if (place) {
+      const path = element('code', null, 'source');
+      const file = place.slice(place.lastIndexOf('/') + 1);
+      path.title = place;
+      path.append(element('span', place.slice(0, -file.length)), file);
+      note.append(path);
+    }
+    const body = element('div', null, 'prose');
+    if (markdown) markdown(body, text);
+    else body.textContent = text;
+    const more = element('button', null, 'link more');
+    const fold = () => {
+      body.classList.toggle('folded', !opened.has(id));
+      more.textContent = opened.has(id) ? 'Show less' : 'Show more';
+    };
+    more.onclick = () => {
+      if (!opened.delete(id)) opened.add(id);
+      fold();
+    };
+    fold();
+    note.append(body, more);
+    // Known once it has a size.
+    new ResizeObserver(() => (more.hidden = !opened.has(id) && body.scrollHeight <= body.clientHeight + 2)).observe(body);
+    section.append(note);
+  }
+  count();
+  return section;
+}
+
+/** What stands where terminals would: how it is going, and what can be started or answered there. */
+export function createOverview({ fail, again }) {
+  const drawn = new Map();
+  import('./editor.bundle.js').then((bundle) => {
+    ({ markdown } = bundle);
+    drawn.clear();
+    again();
+  }, () => {});
+  let shown;
+  return function draw({ key, title, about, row, live, list, sender, copy }) {
+    const { cwd, facts: known = [], links = [], needs } = row ?? {};
+    if (shown !== key) {
+      shown = key;
+      drawn.clear();
+      page.replaceChildren(element('div'));
+      page.scrollTop = 0;
+    }
+    /** Each is made again only when it changed, so that nothing moves under the pointer. */
+    const keep = (name, value, make) => {
+      if (!value) return drawn.delete(name) && undefined;
+      const signature = JSON.stringify(value);
+      const last = drawn.get(name);
+      if (last?.signature === signature) return last.node;
+      const node = make();
+      drawn.set(name, { signature, node });
+      return node;
+    };
+    const top = keep('top', [title, about, row?.status, needs, links, cwd, !!row?.copy], () => {
+      const node = element('header');
+      const text = element('div');
+      const detail = element('p', about);
+      labelStatus(detail, row?.status);
+      text.append(detail, element('h1', title));
+      if (needs) text.append(element('p', needs, 'needs'));
+      const ways = element('div', null, 'ways');
+      for (const { title, url } of links) {
+        const button = link(title, url, '');
+        button.append(icon('out'));
+        ways.append(button);
+      }
+      if (cwd && api.folder) {
+        const button = element('button', 'Folder');
+        button.title = 'Open folder';
+        button.prepend(icon('folder-icon'));
+        button.onclick = () => api.folder(cwd).catch(fail);
+        ways.append(button);
+      }
+      if (row && !row.page && api.copy) {
+        const button = element('button', 'Copy…');
+        button.onclick = () => {
+          const { left, bottom } = button.getBoundingClientRect();
+          copy({ x: left, y: bottom + 4 }).catch(fail);
+        };
+        ways.append(button);
+      }
+      node.append(text, ways);
+      return node;
+    });
+    const work = [
+      keep('sessions', live.length && live.map(({ go, context, ...one }) => one), () => sessions(live)),
+      keep('start', list.length && [list.map(({ title, mark }) => [title, mark]), row?.actions], () => starts(list)),
+    ];
+    const said = [
+      row && keep('notes', row.notes?.items.length && [row.notes, !!markdown, live.map(({ name, title }) => [name, title]), row.actions], () => notes(key, row.notes, sender)),
+    ];
+    const details = keep('facts', known.length && known, () => facts(known, 'Details'));
+    const side = [row?.parts && keep('parts', row.parts, () => parts(row.parts)), details];
+    const beside = !!row?.parts;
+    const body = page.firstChild;
+    body.classList.toggle('split', beside);
+    const place = (parent, nodes) => {
+      const next = nodes.filter(Boolean);
+      if (parent.childNodes.length !== next.length || next.some((node, i) => node !== parent.childNodes[i])) parent.replaceChildren(...next);
+    };
+    const columns = keep('columns', true, () => {
+      const node = element('div', null, 'columns');
+      node.append(element('div'), element('div', null, 'side'), element('div'));
+      return node;
+    });
+    place(columns.children[0], work);
+    place(columns.children[1], side);
+    place(columns.children[2], said);
+    place(body, [top, columns]);
+  };
+}

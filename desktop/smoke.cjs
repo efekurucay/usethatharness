@@ -136,6 +136,12 @@ async function run() {
         description: 'Ungrouped',
         argv: ['node', '-e', 'console.log(process.cwd());setInterval(()=>{},1000)'],
       },
+      codex: {
+        row: true, many: true,
+        description: 'Agent',
+        argv: ['node', '-e', "process.stdin.setRawMode?.(true);process.stdout.write('\\x1b[?2004hREADY\\r\\n');process.stdin.on('data',d=>process.stdout.write(String(d).replace(/\\x1b\\[20[01]~/g,'').replace(/\\r$/,'SENT').replace(/\\r/g,'\\r\\n')))"],
+      },
+      'resume-codex': { row: true, description: 'Go on', argv: ['node', '-e', ''] },
       $layouts: restoring ? undefined : require('./fixture.cjs').layouts,
       watch: {
         confirm: restoring ? ['node', '-e', "require('fs').appendFileSync('runs','x')"] : undefined,
@@ -556,16 +562,17 @@ async function run() {
   await until(() => js("!document.querySelector('.tab-button[data-name=create]')"));
   console.log('Action form PASS');
   await require('./test.cjs').confirmation({ root, js, until, wc });
+  const menu = async (from, label, type = 'contextmenu') => {
+    choice = label;
+    offered = undefined;
+    await js(from + `.dispatchEvent(new MouseEvent('${type}',{bubbles:true,cancelable:true,button:${type === 'click' ? 0 : 2}}))`);
+    await until(() => offered);
+    return offered;
+  };
   rowSession = JSON.parse(call('view', 'items')).rows[0].actions[0].session;
   await require('./test.cjs')({
     root, js, until, wc, hosted,
-    menu: async (from, label) => {
-      choice = label;
-      offered = undefined;
-      await js(from + ".dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2}))");
-      await until(() => offered);
-      return offered;
-    },
+    menu,
     active: async () => (await focused(rowSession)) && (await read()).includes('app folder'),
   });
   const state = (name, state) =>
@@ -578,7 +585,7 @@ async function run() {
   await until(() => focused('watch'));
   state('watch', 'done');
   state(rowSession, 'done');
-  await until(() => js(tag + ".textContent==='Done'"));
+  await until(() => js(tag + ".textContent==='Finished'"));
   await js("document.querySelector('#views article .title').click()");
   await until(() => focused(rowSession));
   await until(() => js(tag + '.hidden'));
@@ -590,8 +597,9 @@ async function run() {
   const tabCount = await js("document.querySelectorAll('.tab-button').length");
   await js("document.getElementById('new').click(); document.getElementById('new').click()");
   await until(() => js(`document.querySelectorAll('.tab-button').length === ${tabCount + 2} && import('./panes.js').then(m => !!m.active?.id)`));
-  assert.deepEqual(await js("[...document.querySelectorAll('.tab-button:not([hidden])')].slice(-2).map((tab) => tab.textContent)"), ['Shell', 'Shell 2']);
+  assert.deepEqual(await js("[...document.querySelectorAll('.tab-button:not([hidden])')].slice(-2).map((tab) => tab.textContent)"), preset ? ['Shell 2', 'Shell 3'] : ['Shell', 'Shell 2']);
   console.log('Queued shell tabs PASS');
+  if (hosted) await require('./test.cjs').agents({ root, js, until, menu });
   await require('./test.cjs').filters({ root, js, until, wc });
   if (preset) await js('workspace.appearance(' + JSON.stringify(require('./test.cjs').chosen) + ')');
   else {

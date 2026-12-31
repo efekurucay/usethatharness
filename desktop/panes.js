@@ -1,4 +1,4 @@
-import { createTerminal, resize } from './term.js';
+import { clean, createTerminal, resize } from './term.js';
 import { icon, markOf } from './views.js';
 import { sure } from './ask.js';
 const api = window.workspace;
@@ -51,7 +51,7 @@ export function openPage(view, row, action) {
 /** What belongs together: the terminals of one row, a page, or all that belong to no row. Its tabs are shown alone. */
 export const spaceOf = ({ tab }) => {
   const context = tab.first?.context;
-  return tab.first?.space ?? (context ? JSON.stringify([context.view, context.rowId]) : '');
+  return tab.first?.space ?? (context?.view ? JSON.stringify([context.view, context.rowId]) : '');
 };
 const tabs = new Set();
 const lastIn = new Map();
@@ -96,7 +96,7 @@ export function overview(key = space) {
 const panes = new Map();
 export let active;
 export let term;
-let refresh, layout, direct, hosted, report, titleOf, stateOf, again, onFocus, onOverview, onEnd, adds;
+let refresh, layout, direct, hosted, report, titleOf, stateOf, again, onFocus, onOverview, onEnd, adds, rename;
 function element(type, cls) {
   const el = document.createElement(type);
   el.className = cls;
@@ -135,7 +135,8 @@ export function focus(pane, keyboard = true) {
   tab.button.classList.add('current');
   tab.button.ariaSelected = 'true';
   tab.button.dataset.name = pane.name;
-  tab.label.textContent = tab.button.title = pane.title ??= pane.page ? pane.name : titleOf(pane, tabs);
+  if (!pane.document) pane.title = pane.page ? pane.name : titleOf(pane);
+  tab.label.textContent = tab.button.title = pane.title;
   if (!pane.page) tab.mark.replaceChildren(icon(pane.document ? 'file-icon' : markOf(pane.context?.run ?? pane.name)));
   arrange();
   lastIn.set(space, pane);
@@ -195,7 +196,7 @@ async function tabMenu(tab, end) {
   const others = [...tabs].filter((one) => one !== tab && !one.button.hidden);
   const split = tab.root.querySelector('.group');
   const entries = [
-    ...(pane.page ? [] : [['Split right', press('right')], ['Split down', press('down')]]),
+    ...(pane.page ? [] : [['Rename…', () => rename(pane)], ['Split right', press('right')], ['Split down', press('down')]]),
     ...(split ? [[tab.root.classList.contains('zoom') ? 'Show all panes' : 'Show only this pane', press('zoom')]] : []),
     ...(pane.page ? [] : [[]]),
     ...(split ? [['Close pane', press('dismiss')]] : []),
@@ -203,6 +204,39 @@ async function tabMenu(tab, end) {
     ...(others.length ? [['Close other tabs', () => closePanes(others.flatMap(inTab)).catch(onError)]] : []),
   ];
   entries[await api.menu(entries.map(([label]) => label ?? null))]?.[1]();
+}
+/** What can be done with a terminal, where the pointer is. */
+async function paneMenu(pane) {
+  focus(pane);
+  const { term } = pane;
+  const selected = term.getSelection();
+  const split = pane.tab.root.querySelector('.group');
+  const act = (id) => () => {
+    if (panes.get(pane.id) !== pane) return;
+    focus(pane);
+    $(id).click();
+  };
+  const entries = [
+    ...(selected ? [[{ text: 'Copy', keys: 'CmdOrCtrl+C' }, () => {
+      api.copy(selected);
+      term.clearSelection();
+    }]] : []),
+    ...(pane.done ? [] : [[{ text: 'Paste', keys: 'CmdOrCtrl+V' }, async () => {
+      const text = clean(await api.paste());
+      if (text && !pane.done) term.paste(text);
+    }]]),
+    [],
+    ['Rename…', () => rename(pane)],
+    [{ text: 'Split right', keys: keys.right }, act('right')],
+    [{ text: 'Split down', keys: keys.down }, act('down')],
+    ...(split ? [[{ text: 'Zoom', keys: keys.zoom, checked: pane.tab.root.classList.contains('zoom') }, act('zoom')]] : []),
+    [],
+    [{ text: 'Send right-clicks to the program', checked: !!pane.clicks }, () => (pane.clicks = !pane.clicks)],
+    [],
+    [{ text: split ? 'Close pane' : 'Close', keys: keys.dismiss }, act('dismiss')],
+  ];
+  await entries[await api.menu(entries.map(([label]) => label ?? null))]?.[1]();
+  if (active === pane && !document.querySelector('dialog[open]')) term.focus();
 }
 function divide(parent, el, direction) {
   const group = element('div', 'group ' + direction);
@@ -278,7 +312,10 @@ export function openPane(...what) {
 }
 async function open(name, mode, direction, context, inputs) {
   const existing = [...panes.values()].find((p) => p.name === name && !p.done);
-  if (existing) return focus(existing);
+  if (existing) {
+    focus(existing);
+    return existing;
+  }
   // What ended under this name gives way to what starts.
   const over = [...panes.values()].find((p) => p.name === name);
   if (over && !direction) remove(over);
@@ -312,6 +349,19 @@ async function open(name, mode, direction, context, inputs) {
     files?.links(pane);
     fit.fit();
     el.onpointerdown = () => focus(pane, false);
+    if (api.menu) {
+      const ours = (e) => !pane.clicks || e.shiftKey;
+      // Before xterm.js, which would tell the program.
+      for (const type of ['mousedown', 'mouseup'])
+        el.addEventListener(type, (e) => {
+          if (e.button === 2 && ours(e)) e.stopPropagation();
+        }, true);
+      el.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (ours(e)) paneMenu(pane).catch(onError);
+      }, true);
+    }
     el.onfocusin = () => {
       if (active !== pane) focus(pane, false);
     };
@@ -454,8 +504,12 @@ function cycle(tabs, step) {
   if (tabs) next.click();
   else focus([...panes.values()].find((p) => p.el === next));
 }
+const mac = navigator.platform.startsWith('Mac');
+const keys = mac
+  ? { right: 'Cmd+D', down: 'Cmd+Shift+D', new: 'Cmd+T', dismiss: 'Cmd+W', zoom: 'Cmd+Shift+Enter' }
+  : { right: 'Ctrl+Shift+O', down: 'Ctrl+Shift+E', new: 'Ctrl+Shift+T', dismiss: 'Ctrl+Shift+X', zoom: 'Ctrl+Shift+Z' };
 export function setup(options) {
-  ({ refresh, layout, direct, hosted, report, titleOf, stateOf, again, onFocus, onOverview, onEnd, adds } = options);
+  ({ refresh, layout, direct, hosted, report, titleOf, stateOf, again, onFocus, onOverview, onEnd, adds, rename } = options);
   onError = options.fail;
   $('about').onclick = () => overview();
   $('tabs').onkeydown = (event) => {
@@ -467,32 +521,31 @@ export function setup(options) {
     next.click();
     next.focus();
   };
-  const mac = navigator.platform.startsWith('Mac');
-  const prefix = mac ? '⌘' : 'Ctrl+Alt+';
-  function bind(id, shortcut, action) {
+  function bind(id, action) {
     const b = $(id);
-    b.title += ' (' + prefix + shortcut + ')';
+    b.title += ' (' + keys[id].replace('Cmd+', '⌘') + ')';
     b.onclick = () => action().catch(options.fail);
   }
-  bind('right', 'D', () => options.shell('right'));
-  bind('down', 'Shift+D', () => options.shell('down'));
-  bind('new', 'T', options.add);
-  bind('dismiss', 'W', closePane);
-  bind('zoom', 'Shift+Enter', async () => {
+  bind('right', () => options.shell('right'));
+  bind('down', () => options.shell('down'));
+  bind('new', options.add);
+  bind('dismiss', closePane);
+  bind('zoom', async () => {
     if (!active || !active.tab.root.querySelector('.group')) return;
     active.tab.root.classList.toggle('zoom');
     layout();
     term.focus();
   });
+  const pressed = { KeyO: 'right', KeyE: 'down', KeyT: 'new', KeyW: 'dismiss', KeyX: 'dismiss', KeyZ: 'zoom' };
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!$('appearance').hidden || $('palette').open || e.target === $('url') || !(mac ? e.metaKey : e.ctrlKey && (e.altKey || (e.shiftKey && ['KeyT', 'KeyW'].includes(e.code))))) return;
+      if (!$('appearance').hidden || $('palette').open || e.target === $('url') || !(mac ? e.metaKey : e.ctrlKey && (e.altKey || (e.shiftKey && Object.hasOwn(pressed, e.code))))) return;
       if (document.querySelector('dialog[open]')) return;
       // AltGr is told as Ctrl and Alt together: on a Turkish keyboard this is how ~ is typed.
       if (e.getModifierState('AltGraph')) return;
       const key = e.code;
-      const id = {
+      const id = !mac && !e.altKey ? pressed[key] : {
         KeyD: e.shiftKey ? 'down' : 'right',
         KeyT: 'new',
         KeyW: 'dismiss',
@@ -520,6 +573,7 @@ export function setup(options) {
     const p = panes.get(m.id);
     if (!p) return;
     if (m.type === 'data') {
+      p.heard = Date.now();
       p.term.write(m.text, () => api.ack(m.id, m.mark));
     }
     // After what was written before it has been read.

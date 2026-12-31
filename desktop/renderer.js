@@ -17,7 +17,8 @@ import {
 } from './panes.js';
 import { ask, confirmAction } from './ask.js';
 import { terminalStyle } from './term.js';
-import { labelStatus, createRail, markOf, icon } from './views.js';
+import { createRail, markOf } from './views.js';
+import { createOverview } from './overview.js';
 const api = window.workspace;
 const $ = (id) => document.getElementById(id);
 document.documentElement.classList.toggle('electron', !!api.appearance);
@@ -91,7 +92,7 @@ window.addEventListener(
       return;
     }
     if (e.getModifierState('AltGraph')) return;
-    if (!$('appearance').hidden || !$('inbox').hidden) return;
+    if (!$('appearance').hidden) return;
     if (e.key === 'Escape' && e.target === $('url')) return term?.focus();
     if (!(mac ? e.metaKey : e.ctrlKey && e.altKey) || e.shiftKey || !['KeyB', 'KeyL'].includes(e.code))
       return;
@@ -164,8 +165,8 @@ function choices() {
       .map(([name, { description }]) => ({
         title: description,
         mark: markOf(name),
-        runs: live.has(name),
-        go: () => (live.has(name) ? openPane(name, 'attach') : start(name)).catch(fail),
+        runs: !data.actions[name].many && live.has(name),
+        go: () => (data.actions[name].many && rail ? rail.open(name) : live.has(name) ? openPane(name, 'attach') : start(name)).catch(fail),
       }));
   if (at && (at.row.page || !at.row.cwd)) return offers;
   return [...offers, { title: 'Shell', mark: 'prompt', go: () => shell().catch(fail) }];
@@ -176,95 +177,27 @@ async function add() {
   const { left, bottom } = $('new').getBoundingClientRect();
   list[await api.menu(list.map(({ title }) => title), { x: left, y: bottom + 4 })]?.go();
 }
-function titleOf({ name, context }, tabs) {
-  if (context?.title) return context.title;
-  if (!/^shell(-\d+)?$/.test(name)) return data.actions[context?.run ?? name]?.description ?? name;
-  // Counted among the tabs beside it.
-  const beside = new Set([...tabs].filter(({ button }) => !button.hidden).map(({ label }) => label.textContent));
-  let title = 'Shell',
-    i = 1;
-  while (beside.has(title)) title = 'Shell ' + ++i;
-  return title;
+const titleOf = ({ name, context }) => rail?.title(name, context) ?? data.actions[context?.run ?? name]?.description ?? name;
+async function rename(pane) {
+  const answer = await ask('Rename terminal', [{ name: 'title', title: 'Name', value: pane.title }], 'Rename');
+  layout();
+  if (answer) rail?.rename(pane.name, answer.title);
 }
-let drawn, files;
-/** What stands where terminals would: what is known, and what can be started there. */
+let files, show;
 function drawOverview() {
-  const page = $('overview');
-  if (page.hidden || !data) return;
-  const row = rail?.about()?.row;
-  const list = choices();
-  const { cwd, facts = [], links = [], needs, title = data.app?.title ?? data.project } = row ?? {};
-  const about = row ? [row.id !== title && !row.detail.includes(row.id) && row.id, row.detail].filter(Boolean).join(' · ') : data.root;
-  const next = JSON.stringify([rail?.about()?.context, title, about, row?.status, needs, facts, links, row?.copy, cwd, list, row?.actions.map(a => a.page)]);
-  if (next === drawn && page.childElementCount) return;
-  drawn = next;
-  const make = (tag, text, className = '') => {
-    const node = document.createElement(tag);
-    if (text != null) node.textContent = text;
-    node.className = className;
-    return node;
-  };
-  const body = make('div');
-  const detail = make('p', about);
-  labelStatus(detail, row?.status);
-  body.append(detail, make('h1', title));
-  if (needs) body.append(make('p', needs, 'needs'));
-  const starts = make('div', null, 'start');
-  for (const { title, mark, runs, go } of list) {
-    const button = make('button', null, runs ? 'runs' : '');
-    if (mark) button.append(icon(mark));
-    button.append(title);
-    if (runs) button.title = 'Running. Shows its tab';
-    button.onclick = go;
-    starts.append(button);
-  }
-  body.append(starts);
-  if (facts.length) {
-    const table = make('dl');
-    for (const { title, text, url, state } of facts) {
-      const value = make('dd', url ? null : text);
-      if (state) value.dataset.state = state;
-      if (url) {
-        const link = make('button', text, 'link');
-        link.title = url;
-        link.onclick = () => api.link(url);
-        value.append(link);
-      }
-      const item = row.copy?.find(copy => copy.title === title);
-      if (item) {
-        const send = make('button', 'Copy / Paste...', 'link');
-        send.onclick = () => {
-          const { left, bottom } = send.getBoundingClientRect();
-          rail.share(rail.about().context.view, row, item, { x: left, y: bottom + 4 }).catch(fail);
-        };
-        value.append(' ', send);
-      }
-      table.append(make('dt', title), value);
-    }
-    body.append(table);
-  }
-  const ways = make('div', null, 'ways');
-  for (const { title, url } of links) {
-    const button = make('button', title, 'link');
-    button.title = url;
-    button.onclick = () => api.link(url);
-    ways.append(button);
-  }
-  if (cwd && api.folder) {
-    const button = make('button', 'Open folder', 'link');
-    button.onclick = () => api.folder(cwd).catch(fail);
-    ways.append(button);
-  }
-  if (row && !row.page && api.copy) {
-    const button = make('button', 'Copy…', 'link');
-    button.onclick = () => {
-      const { left, bottom } = button.getBoundingClientRect();
-      rail.copy(row, { x: left, y: bottom + 4 }).catch(fail);
-    };
-    ways.append(button);
-  }
-  if (ways.childElementCount) body.append(ways);
-  page.replaceChildren(body);
+  if ($('overview').hidden || !data || !show) return;
+  const { row, context } = rail?.about() ?? {};
+  const title = row?.title ?? data.app?.title ?? data.project;
+  show({
+    key: context ? JSON.stringify([context.view, context.rowId]) : '',
+    title,
+    about: row ? [row.id !== title && !row.detail.includes(row.id) && row.id, row.detail].filter(Boolean).join(' · ') : data.root,
+    row,
+    live: rail?.live() ?? [],
+    list: choices().filter(({ runs }) => !runs),
+    sender: (chosen) => rail.sender(context.view, row, chosen),
+    copy: (point) => rail.copy(row, point),
+  });
 }
 const checking = new Set();
 function checkButton(name, probe, report) {
@@ -333,6 +266,9 @@ function row(name, task, live, label = name) {
 }
 /** Starts an action, after asking for what it needs. */
 async function start(name, context, inputs) {
+  // One more of an action, attached to by its name alone.
+  const run = name.replace(/-\d+$/, '');
+  if (!context && !data.actions[name] && data.actions[run]?.many) context = { run };
   const task = data.actions[context?.run ?? name];
   if (task.confirm) {
     if (!api.confirm) throw Error('Use Electron for actions with confirmation.');
@@ -592,11 +528,9 @@ function settings(key) {
   const project = Object.values(data.views ?? {}).find((view) => view.icon === 'settings');
   const tabs = project && (own || data.views[rail.about()?.context.view] === project);
   $('appearance').hidden = !own;
-  const inbox = key === 'notifications';
-  $('inbox').hidden = !inbox;
-  document.body.classList.toggle('preferences', own || inbox);
+  document.body.classList.toggle('preferences', own);
   $('settings-tabs').hidden = !tabs;
-  if (own || inbox) $('overview').hidden = true;
+  if (own) $('overview').hidden = true;
   if (tabs) {
     $('project-tab').firstChild.textContent = project.title;
     for (const tab of $('settings-tabs').children) {
@@ -663,11 +597,12 @@ async function setupAppearance() {
 }
 async function load() {
   if (api.appearance) await setupAppearance();
+  show = createOverview({ fail, again: drawOverview });
   if (api.view) {
-    rail = createRail({ api, enterSpace, openPage, openPane, shell, start, sessionPanes, focus, fail,
+    rail = createRail({ api, enterSpace, openPage, openPane, shell, start, sessionPanes, focus, fail, say: message,
       changed() {
         drawOverview();
-        files?.select(rail.about()?.context ?? active?.context);
+        files?.select(rail.about()?.context ?? (active?.context?.view ? active.context : undefined));
       },
     });
   }
@@ -701,6 +636,7 @@ async function load() {
     shell,
     add,
     titleOf,
+    rename: (pane) => rename(pane).catch(fail),
     stateOf: (name) => rail?.stateOf(name) ?? 'unknown',
     again: ({ name, context, inputs }) =>
       (/^shell(-\d+)?$/.test(name) ? shell(undefined, context) : start(name, context, inputs)).catch(fail),
@@ -714,7 +650,7 @@ async function load() {
       document.body.classList.toggle('paged', rail?.wide(key) ?? false);
       rail?.at(key);
       settings(key);
-      if (key !== 'appearance' && key !== 'notifications') remember(key);
+      if (key !== 'appearance') remember(key);
       drawOverview();
     },
     confirmed: ({ name, context }) => !!data.actions[context?.run ?? name]?.confirm,

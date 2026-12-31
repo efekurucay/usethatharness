@@ -66,51 +66,32 @@ module.exports = async function checkRows({ root, js, until, wc, active, menu, h
   assert.deepEqual(await menu(first), ['Run', 'New shell', 'separator', 'Open folder', 'Copy Key:  TV-1', 'Copy Link:  https://example.com/TV-1']);
   const notifications = "document.getElementById('notifications')";
   const inbox = "document.getElementById('inbox')";
-  await js("document.querySelector('#views article .row-bell').click()");
+  // Beside what is in front, not in its place.
+  await js(notifications + ".click()");
   await until(() => js(inbox + ".innerText.includes('Review <output>')"));
-  assert.equal(await js(inbox + ".querySelectorAll('article').length"), 1);
-  await js(inbox + ".querySelector('.inbox-heading button').click()");
-  await until(() => js(inbox + ".innerText.includes('Look')"));
+  assert(await js("!document.getElementById('overview').hidden"));
   const blocked = { type: 'session', name: 'demo-session', view: 'items', rowId: 'TV-1', state: 'blocked', message: 'Select a source' };
   wc.send('workspace-event', blocked);
   wc.send('workspace-event', blocked);
   await until(() => js(inbox + ".innerText.includes('Select a source')"));
   assert.equal(await js(inbox + ".querySelectorAll('article').length"), 3);
   assert.equal(await js(notifications + ".querySelector('b').textContent"), '3');
-  assert.equal(await js("document.querySelector('#views article .row-bell span').textContent"), '2');
-  if (process.env.UTH_INBOX_SHOT) {
-    await new Promise(resolve => setTimeout(resolve, 250));
-    writeFileSync(process.env.UTH_INBOX_SHOT, (await wc.capturePage()).toPNG());
-  }
   wc.send('workspace-event', { ...blocked, state: 'working' });
   await until(() => js(notifications + ".querySelector('b').textContent === '2'"));
-  await js("[...document.querySelectorAll('#inbox article')].find(item => item.innerText.includes('Review <output>')).querySelector('button').click()");
+  await js("document.getElementById('home').click()");
+  await js("[...document.querySelectorAll('#inbox article')].find(item => item.innerText.includes('Review <output>')).querySelector('div > button:last-child').click()");
   await until(() => js("!document.getElementById('overview').hidden && document.querySelector('#overview h1').textContent==='Created'"));
-  if (process.env.UTH_INBOX_SHOT) {
-    await new Promise(resolve => setTimeout(resolve, 250));
-    writeFileSync(process.env.UTH_INBOX_SHOT + '.row.png', (await wc.capturePage()).toPNG());
-  }
-  await js(notifications + ".click()");
-  await until(() => js("!document.getElementById('inbox').hidden"));
-  await js("document.getElementById('lists').click()");
-  await until(() => js("!document.getElementById('overview').hidden"));
+  await js(inbox + ".querySelector('header button').click()");
+  assert(await js(inbox + ".hidden && " + notifications + ".ariaExpanded === 'false'"));
   const fixture = JSON.parse(readFileSync(file));
-  assert.deepEqual(await js(`import('./views.js').then(({draftTargets}) => {
-    const row = {id: 'TV-1', cwd: 'one'};
-    const context = {rowId: row.id, view: 'work', cwd: row.cwd, run: 'resume-codex'};
-    const session = {id: 'matched', context, term: {modes: {bracketedPasteMode: true}}};
-    return draftTargets([session, {...session, done: true}, {...session, term: null},
-      ...[{view:'elsewhere'}, {rowId:'TV-2'}, {cwd:'two'}, {run:'shell'}].map(diff =>
-        ({...session, context: {...context, ...diff}}))], 'work', row).map(s => s.id);
-  })`), ['matched']);
   fixture.rows[0].facts = [{ title: 'Key', text: 'Discussion' }];
   const choice = { title: 'Choose', page: fixture.rows[1].page + '?key=private' };
   fixture.rows[0].actions.push(choice);
   writeFileSync(file, JSON.stringify(fixture));
   await js(reload);
-  const choose = "document.querySelector('.start button:nth-child(2)')";
-  await until(() => js(choose + ".textContent === 'Choose'"));
-  assert.equal(await js("document.querySelector('#overview dd button')?.textContent"), 'Copy / Paste...');
+  const choose = "[...document.querySelectorAll('.start button')].find((b) => b.textContent === 'Choose')";
+  await until(() => js('!!' + choose));
+  assert.equal(await js("document.querySelector('#overview dd')?.textContent"), 'Discussion');
   assert(!await js(choose + ".querySelector('svg') !== null"));
   await js(choose + '.click()');
   const address = "import('./panes.js').then(m => m.active?.address)";
@@ -218,6 +199,74 @@ module.exports = async function checkRows({ root, js, until, wc, active, menu, h
     document.dispatchEvent(new Event('visibilitychange')); delete document.hidden`);
   await until(() => js("document.querySelector('#views details:last-child .rows').innerText === 'None yet' && !document.querySelector('#views .needs')"));
   console.log('Row menu, closing, failed reload, focus, scroll and recovery PASS');
+};
+
+/** Several terminals of one action, their names, the menu in a terminal, and notes given to an agent. */
+module.exports.agents = async function ({ root, js, until, menu }) {
+  const assert = require('node:assert/strict');
+  const file = join(root, 'rows.json');
+  const before = readFileSync(file, 'utf8');
+  const notes = { title: 'Review', intro: 'Check these', items: [
+    { id: '1', title: 'Bug', text: 'Fix `this`\n\n<img src=x>', place: 'src/deep/main.rs:4', from: 'web', url: 'https://example.com/1', status: { text: 'Major', tone: 'waiting' }, send: 'First' },
+    { id: '2', title: 'Style', text: 'Rename \x1b[201~it', send: 'Second' },
+  ] };
+  const parts = { title: 'Repositories', text: '1 of 2 merged', steps: ['Pushed', 'Merged'], items: [
+    { title: 'api', text: 'Merged', tone: 'done', step: 2 }, { title: 'site', text: 'Pushed', tone: 'active', step: 1, note: '3 uncommitted', url: 'https://example.com/2' },
+    { title: 'docs', text: 'No commits yet', tone: 'quiet' },
+  ] };
+  writeFileSync(file, JSON.stringify({ rows: [{ id: 'N-1', title: 'With notes', cwd: 'app folder', parts, notes, actions: [{ title: 'Codex', run: 'codex' }, { title: 'Go on', run: 'resume-codex' }] }] }));
+  await js("document.querySelector('#views details > button').click()");
+  const row = "document.querySelector('#views article[data-id=N-1] .title')";
+  await until(() => js("!!" + row));
+  assert.deepEqual(await js(`[...${row}.querySelectorAll('.parts > span')].map((part) => part.textContent)`), ['api', 'site•']);
+  await js(row + '.click()');
+  await until(() => js("document.querySelectorAll('#overview .notes article').length === 2 && !!document.querySelector('#overview .prose code')"));
+  assert.equal(await js("document.querySelectorAll('#overview img').length"), 0);
+  assert.deepEqual(await js("[...document.querySelectorAll('#overview .part')].map((part) => part.querySelectorAll('.taken').length)"), [2, 1, 0]);
+  const starts = "[...document.querySelectorAll('.start button')]";
+  const titles = "[...document.querySelectorAll('.tab-button:not([hidden]):not(#about)')].map((tab) => tab.textContent)";
+  const connected = () => js("import('./panes.js').then((m) => !!m.active?.id && !!m.active.term.modes.bracketedPasteMode)");
+  const home = () => js("document.getElementById('about').click()");
+  assert.deepEqual(await js(starts + '.map((b) => b.textContent)'), ['Codex', 'Go on', 'Shell']);
+  await js(starts + "[0].click()");
+  await until(connected);
+  await home();
+  // One conversation is not opened twice, but another one can be.
+  await until(async () => (await js(starts + ".map((b) => b.textContent).join()")) === 'New Codex,Shell');
+  await js(starts + "[0].click()");
+  await until(async () => (await js(titles)).length === 2 && (await connected()));
+  assert.deepEqual(await js(titles), ['Codex', 'Codex 2']);
+  const pane = "document.querySelector('.tab:not([hidden]) .pane')";
+  const offered = await menu(pane, 'Rename…');
+  assert.deepEqual(offered.filter((one) => one !== 'separator'), ['Paste', 'Rename…', 'Split right', 'Split down', 'Send right-clicks to the program', 'Close']);
+  await until(() => js("document.getElementById('ask').open"));
+  await js(`{ const input = document.querySelector('#ask input'); input.value = 'Reviews'; input.dispatchEvent(new Event('input'));
+    document.querySelector('#ask form').requestSubmit(); }`);
+  await until(async () => (await js(titles)).join() === 'Codex,Reviews');
+  await home();
+  assert.deepEqual(await js("[...document.querySelectorAll('.session strong')].map((one) => one.textContent)"), ['Codex', 'Reviews']);
+  await js("document.querySelectorAll('.notes article input')[0].click()");
+  await until(() => js("document.querySelector('.head .send').textContent === 'Send to agent…'"));
+  assert.deepEqual(await menu("document.querySelector('.head .send button')", 'Reviews', 'click'), ['Codex', 'Reviews', 'separator', 'New Codex']);
+  const text = "import('./panes.js').then((m) => { const b = m.active?.term?.buffer.active; return b ? Array.from({ length: b.length }, (_, i) => b.getLine(i).translateToString(true)).join('\\n') : '' })";
+  await until(async () => (await js(text)).includes('Rename [201~it'));
+  assert.match(await js(text), /Check these[\s\S]*Second[\s\S]*> Rename/);
+  assert.doesNotMatch(await js(text), /First|SENT/, 'only what was chosen, and not sent');
+  assert.deepEqual(await js("[...document.querySelectorAll('.tab-button.current')].map((tab) => tab.textContent)"), ['Reviews']);
+  await home();
+  // What is chosen below the line is what starts.
+  await menu("document.querySelector('.head .send button')", 'New Codex', 'click');
+  await until(async () => (await js(titles)).length === 3 && (await js(text)).includes('Rename'));
+  for (let left = 3; left; left--) {
+    await js("document.querySelector('.tab-button.current .close, .tab-button:not([hidden]):not(#about) .close').click()");
+    await until(() => js("document.getElementById('ask').open"));
+    await js("document.querySelector('#ask form').requestSubmit()");
+    await until(async () => (await js(titles)).length === left - 1);
+  }
+  writeFileSync(file, before);
+  await js("document.querySelector('#views details > button').click()");
+  await until(() => js("!" + row));
+  console.log('Several agents, names, terminal menu and notes PASS');
 };
 
 module.exports.filters = async function ({ root, js, until, wc }) {
@@ -584,7 +633,7 @@ module.exports.files = async function ({ win, root, js, until, delay, choose }) 
   await click('#new');
   await until(() => js("import('./panes.js').then(m=>m.active?.context?.rowId==='T-42' && !!m.active.id)"));
   const terminal = await js("import('./panes.js').then(m=>m.active.name)");
-  await key('E', true);
+  await key('F', true);
   await until(() => js("document.querySelector('#changes-count').textContent==='2'"));
   await js("const f=document.getElementById('file-filter'); f.value='orne'; f.oninput()");
   assert.equal(await js("document.querySelectorAll('#file-list button').length"), 0);

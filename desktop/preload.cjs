@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('workspace', {
   folder: (path) => ipc.invoke('folder', path),
   at: (place) => ipc.send('at', place),
   copy: (text) => ipc.send('copy', text),
+  paste: () => ipc.invoke('paste'),
   browser: (action, url) => ipc.invoke('browser', action, url),
   page: (id, url) => ipc.send('page', id, url),
   layout: (rect, id, main) => ipc.send('layout', rect, id, main),

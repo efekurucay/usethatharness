@@ -86,7 +86,7 @@ struct Row {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    status: Option<BTreeMap<String, String>>,
+    status: Option<Label>,
     #[serde(
         default,
         deserialize_with = "present",
@@ -119,6 +119,20 @@ struct Row {
     cwd: Option<String>,
     #[serde(default)]
     actions: Vec<Button>,
+    /// What it consists of, and how far each part has come.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    parts: Option<Parts>,
+    /// What others said of it, to read and to hand to an agent.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    notes: Option<Notes>,
     /// What is known of it, a line each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     facts: Vec<Fact>,
@@ -135,6 +149,95 @@ struct Row {
 struct Text {
     title: String,
     text: String,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Tone {
+    Quiet,
+    Ready,
+    Active,
+    Review,
+    Waiting,
+    Done,
+    Wrong,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Parts {
+    title: String,
+    /// All of them in short, such as "1 of 3 merged".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+    /// The names of the steps each part takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    steps: Vec<String>,
+    items: Vec<Part>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Part {
+    title: String,
+    text: String,
+    tone: Tone,
+    /// How many of the steps are taken.
+    #[serde(default)]
+    step: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Notes {
+    title: String,
+    /// Told to an agent once, before the notes it is given.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    intro: String,
+    items: Vec<Note>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Note {
+    id: String,
+    title: String,
+    /// Markdown.
+    text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    status: Option<Label>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    place: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    /// Told to an agent before the text of this one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    send: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(try_from = "BTreeMap<String, String>")]
+struct Label {
+    text: String,
+    tone: Tone,
+}
+impl TryFrom<BTreeMap<String, String>> for Label {
+    type Error = anyhow::Error;
+    fn try_from(mut map: BTreeMap<String, String>) -> Result<Self> {
+        let text = map.remove("text").context("A label needs a text")?;
+        let tone = map.remove("tone").context("A label needs a tone")?;
+        ensure!(map.is_empty(), "A label has a text and a tone only");
+        Ok(Self {
+            text,
+            tone: serde_json::from_value(tone.into())?,
+        })
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -346,15 +449,42 @@ pub(super) fn read(dir: &Path, project: &Manifest, name: &str) -> Result<Output>
             "Invalid view row facts or links"
         );
         ensure!(
-            row.status.as_ref().is_none_or(|s| {
-                s.len() == 2
-                    && s.get("text").is_some_and(|text| plain(text, 256))
-                    && matches!(
-                        s.get("tone").map(String::as_str),
-                        Some("quiet" | "ready" | "active" | "review" | "waiting" | "done" | "wrong")
-                    )
-            }),
+            row.status.as_ref().is_none_or(|s| plain(&s.text, 256)),
             "Invalid view row status"
+        );
+        ensure!(
+            row.parts.as_ref().is_none_or(|parts| {
+                plain(&parts.title, 256)
+                    && parts.text.as_ref().is_none_or(|s| plain(s, 256))
+                    && parts.steps.len() <= 8
+                    && parts.steps.iter().all(|s| plain(s, 256))
+                    && (1..=16).contains(&parts.items.len())
+                    && parts.items.iter().all(|p| {
+                        plain(&p.title, 256)
+                            && plain(&p.text, 1024)
+                            && p.step <= parts.steps.len()
+                            && p.note.as_ref().is_none_or(|s| plain(s, 256))
+                            && p.url.as_deref().is_none_or(web)
+                    })
+            }),
+            "Invalid view row parts"
+        );
+        ensure!(
+            row.notes.as_ref().is_none_or(|notes| {
+                let mut ids = BTreeSet::new();
+                plain(&notes.title, 256)
+                    && notes.items.len() <= 32
+                    && notes.items.iter().all(|n| {
+                        plain(&n.id, 128)
+                            && ids.insert(&n.id)
+                            && plain(&n.title, 256)
+                            && n.status.as_ref().is_none_or(|s| plain(&s.text, 256))
+                            && n.from.as_ref().is_none_or(|s| plain(s, 256))
+                            && n.place.as_ref().is_none_or(|s| plain(s, 1024))
+                            && n.url.as_deref().is_none_or(web)
+                    })
+            }),
+            "Invalid view row notes"
         );
         ensure!(
             row.needs.as_ref().is_none_or(|s| plain(s, 256)),

@@ -101,6 +101,9 @@ pub enum Action {
         /// Start the shell in this folder of the project.
         #[arg(long, requires = "shell")]
         cwd: Option<String>,
+        /// Name the terminal, for another one of an action marked `many`.
+        #[arg(long = "as", value_name = "NAME", conflicts_with = "shell")]
+        title: Option<String>,
         #[arg(default_value = "shell")]
         name: String,
         #[arg(long, requires = "row")]
@@ -143,6 +146,9 @@ struct Task {
     /// It means nothing without a row, and is offered in rows only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     row: bool,
+    /// More than one can run at a time. The window then offers another beside those that run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    many: bool,
     /// The view it adds a row to. That row is shown when it ends well.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     adds: Option<String>,
@@ -909,6 +915,7 @@ pub fn handle(action: Action, home: &Path) -> Result<Value> {
             hold,
             shell,
             cwd,
+            title,
             view,
             row,
             inputs,
@@ -927,7 +934,17 @@ pub fn handle(action: Action, home: &Path) -> Result<Value> {
                 let (target_name, mut task) =
                     views::task(dir, name, view.as_deref(), row.as_deref())?;
                 inputs::fill(&task.inputs, &mut task.argv, inputs)?;
-                session = target_name;
+                session = match title {
+                    Some(title) => {
+                        ensure!(task.many, "{name} runs once");
+                        ensure!(
+                            valid(title) && !manifest(dir)?.actions.contains_key(title),
+                            "Invalid terminal name"
+                        );
+                        title.clone()
+                    }
+                    None => target_name,
+                };
                 tmux.arg(&session);
                 tmux.current_dir(directory(dir, task.cwd.as_deref())?);
                 // tmux interprets a lone command as shell text and a trailing semicolon as a command separator.

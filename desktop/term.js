@@ -34,6 +34,10 @@ export function terminalStyle({ fontSize, fontFamily, cursorBlink }, light) {
   return options;
 }
 
+/** Text for a paste. An escape sequence in it could end the paste early, so that the rest runs as if it were typed. */
+// eslint-disable-next-line no-control-regex
+export const clean = (text) => text.replace(/[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '');
+
 /** What a pane draws with. `answered`: what programs ask a terminal is answered elsewhere, once. */
 export function createTerminal({ place, input, link, answered }) {
   const open = (event, url) => {
@@ -94,17 +98,13 @@ export function createTerminal({ place, input, link, answered }) {
     return true;
   });
   place.addEventListener('copy', () => setTimeout(() => terminal.clearSelection()));
-  // Before xterm.js: it would send the text as it is, and an escape sequence in it could end the paste early,
-  // so that the rest runs as if it were typed.
+  // Before xterm.js, which would send the text as it is.
   place.addEventListener(
     'paste',
     (event) => {
       event.preventDefault();
       event.stopImmediatePropagation();
-      const text = event.clipboardData
-        ?.getData('text/plain')
-        // eslint-disable-next-line no-control-regex
-        .replace(/[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '');
+      const text = clean(event.clipboardData?.getData('text/plain') ?? '');
       if (text) terminal.paste(text);
     },
     { capture: true },

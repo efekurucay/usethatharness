@@ -759,7 +759,7 @@ export function createFiles(project, fail, layout, current) {
   });
   window.addEventListener('keydown', (e) => {
     if (e.altKey || !(e.ctrlKey || e.metaKey) || document.querySelector('dialog[open]') || !$('appearance').hidden) return;
-    if (e.shiftKey && e.code === 'KeyE') toggle.click();
+    if (e.shiftKey && e.code === 'KeyF') toggle.click();
     else if (!e.shiftKey && e.code === 'KeyP') search().catch(fail);
     else if (!e.shiftKey && e.code === 'KeyS' && active?.document) save(active.document);
     else return;

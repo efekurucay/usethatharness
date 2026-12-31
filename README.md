@@ -206,6 +206,8 @@ An action can ask for values before it runs. Each `{name}` in `argv` stands for 
 
 Electron shows a form. In a terminal use `uth workspace run new-item --input item=TV-1 --input repos=api,web`. Every input is required. An answer stays inside its argument, no shell reads it, and it cannot start with a hyphen. With `options` only those are taken, and `many` joins several with commas. Use these actions interactively. Startup layouts cannot prompt for answers and the Rust preview has no form. Keep secrets out of arguments.
 
+Set `"many": true` on an action that can run several times side by side, such as an agent. Each click starts another terminal, with a number after the session name. In a terminal use `uth workspace open claude --as claude-2`.
+
 Set `"add": "new-item"` in a project view to show that action as a button below its rows. Open views load again when a terminal ends. With tmux, press Enter to close the terminal after the action finishes, or use Refresh while inspecting its output.
 
 An action started from a row can take the ID of that row as `{row}` in its `argv`. Set `"adds": "items"` when it makes a row in another view. Actions that add a row keep their terminal out of sight while they run, close it when they end well and select the new row. A failure shows the terminal. **Show details** does so at any time.
@@ -220,7 +222,7 @@ Only `ok: true` offers the action. Use `ok: false` with reasons to explain a ref
 
 ### Project views
 
-In Electron, **Ctrl Shift E** toggles Files and Changes for the selected row's folder or the project. **Ctrl P** finds tracked and untracked files by name. Click to preview, double-click to keep a tab, or Ctrl/Cmd-click a terminal path such as `src/main.rs:12`. The file menu can also mention a path in the row's last active terminal. Changes compares the working tree with HEAD or the merge base with the upstream remote's default branch.
+In Electron, **Ctrl Shift F** toggles Files and Changes for the selected row's folder or the project. **Ctrl P** finds tracked and untracked files by name. Click to preview, double-click to keep a tab, or Ctrl/Cmd-click a terminal path such as `src/main.rs:12`. The file menu can also mention a path in the row's last active terminal. Changes compares the working tree with HEAD or the merge base with the upstream remote's default branch.
 
 Use **Ctrl F** to find or replace, **Ctrl G** for a line and **Ctrl S** to save. A dot marks unsaved text. If the disk changes, compare before choosing Reload or Keep mine. Private recovery drafts live in the window's user data. The editor limits text to 2 MiB and 20,000 characters per line. Folders show up to 5,000 entries. Source builds bundle CodeMirror locally with `npm --prefix desktop run editor` during start, tests and packaging.
 
@@ -254,6 +256,21 @@ The command has five seconds to print one JSON object up to 256 KiB. The rendere
 
 A row's optional `status` labels its detail in the list and Overview. Supply nonblank `text` without control characters (up to 256 UTF-8 bytes) and a `tone` of `quiet`, `ready`, `active`, `review`, `waiting`, `done` or `wrong`. Matching values of the `Status` tag show a coloured dot in filters. Terminal state and requests for attention are independent.
 
+Use `parts` for what a row consists of, such as its repositories, and `notes` for what others said of it, such as review comments.
+
+```json
+"parts": { "title": "Repositories", "text": "1 of 2 merged", "steps": ["Pushed", "Merged"], "items": [
+  { "title": "api", "text": "Merged", "tone": "done", "step": 2, "url": "https://example.org/pull/1" },
+  { "title": "web", "text": "Pushed", "tone": "active", "step": 1, "note": "3 uncommitted" }
+] },
+"notes": { "title": "Review", "intro": "Check these comments against the code.", "items": [
+  { "id": "7", "title": "Missing check", "text": "The list can be **empty**.", "status": { "text": "Major", "tone": "waiting" },
+    "place": "src/list.rs:12", "from": "web #1", "url": "https://example.org/pull/1#7", "send": "web #1, comment 7" }
+] }
+```
+
+The list shows each part with its tone and Overview shows how many of the `steps` (up to 8) it has taken. A row has 1 to 16 parts and up to 32 notes. Overview shows a note as a card, its `text` as Markdown without HTML or images. **Send** pastes the chosen notes into a running Claude or Codex of the row, or a new one, and leaves Enter to the person: `intro` once, then `send` and the quoted `text` of each. Treat notes as text from others and say so in `intro`.
+
 The first read displays **Loading…**. Later refreshes keep the last successful rows visible.
 
 Ungrouped rows come first, then foldable `group` headings in order of first appearance. Set `parent` to a row ID in this view (up to 128 UTF-8 bytes) to nest a row under it in the same group. Missing parents and cyclic links are ignored. Supply up to eight `tags`. Group names, tag titles and values take up to 256 UTF-8 bytes each. These fields and parent IDs must be nonblank and contain no control characters.
@@ -268,7 +285,7 @@ The strip at the far left holds the places of the window: the lists of rows unde
 
 Set an optional `page` to a local HTTP address on `127.0.0.1`, `localhost` or `[::1]` without credentials. Selecting the row opens an isolated tab above the terminals. Select it again to return without reloading, or close its tab. Each row action takes exactly one of `run` or `page`, where `page` follows the same address rules and opens a tab identified by its title beside the row’s terminals. The side browser remains independent. Page addresses can contain keys. Keep them out of row labels and logs. HTTPS links that open a new window go to the default browser, and the page may write to the clipboard. Layouts save only terminals.
 
-Set `needs` to nonblank text up to 256 UTF-8 bytes without control characters. These rows come first within their group, together with their parents, and show the text in place of the detail. Omit `needs` in the next response to clear it. When the window becomes visible again, it rechecks untimed views with outstanding requests, even if collapsed. The window keeps no history of requests. Use `refreshSeconds` for discovery on a fresh launch.
+Set `needs` to nonblank text up to 256 UTF-8 bytes without control characters. These rows come first within their group, together with their parents, and show the text on a line of its own. The bell opens a list of them, and of terminals that wait, on the right. Omit `needs` in the next response to clear it. When the window becomes visible again, it rechecks untimed views with outstanding requests, even if collapsed. The window keeps no history of requests. Use `refreshSeconds` for discovery on a fresh launch.
 
 Inspect the interval with `uth --json workspace list` and rows with `uth --json workspace view items`. UTH adds a stable `session` name per (view, row ID, command action). Launch with `uth workspace run claude --view items --row TV-1` or use `open` for tmux. Launch rechecks the row and named manifest action. A supplied row cwd overrides the action cwd and must resolve inside the project.
 
@@ -380,7 +397,7 @@ $bin = Split-Path (Get-Command uth.exe).Source
 New-Item -ItemType Junction -Path (Join-Path $bin uth-desktop) -Target (Resolve-Path desktop).Path
 ```
 
-Run `uth workspace desktop` from a project. Inspect the command by hovering over a project action. Clicking opens it in a tab or focuses its running pane. Right-click a tab to split it or close others. Supply additional arguments through the CLI.
+Run `uth workspace desktop` from a project. Inspect the command by hovering over a project action. Clicking opens it in a tab or focuses its running pane. Right-click a tab to rename it, split it or close others. Right-click in a terminal to copy, paste, rename, split, zoom or close it. A program that uses the mouse gets these clicks after **Send right-clicks to the program**; Shift and right-click still opens the menu. Supply additional arguments through the CLI.
 
 | Terminal action | macOS | Windows |
 | --- | --- | --- |
@@ -389,11 +406,11 @@ Run `uth workspace desktop` from a project. Inspect the command by hovering over
 | Focus address bar from the shell | Cmd L | Ctrl Alt L |
 | Return from address bar to terminal | Esc | Esc |
 | New tab | Cmd T | Ctrl Shift T or Ctrl Alt T |
-| Split right / down | Cmd D / Cmd Shift D | Ctrl Alt D / Ctrl Alt Shift D |
+| Split right / down | Cmd D / Cmd Shift D | Ctrl Shift O / Ctrl Shift E |
 | Previous / next pane | Cmd [ / ] | Ctrl Alt [ / ] |
 | Previous / next tab | Cmd Shift [ / ] | Ctrl Alt Shift [ / ] |
-| Zoom / restore pane | Cmd Shift Enter | Ctrl Alt Shift Enter |
-| Close focused pane | Cmd W | Ctrl Shift W or Ctrl Alt W |
+| Zoom / restore pane | Cmd Shift Enter | Ctrl Shift Z |
+| Close focused pane | Cmd W | Ctrl Shift X or Ctrl Shift W |
 
 Open **Search** to go to a row or terminal, and type to find actions and window commands too. Use the arrow keys and Enter to select, or Escape to cancel. Check probes readiness. Open another project uses the system folder picker and starts the same host in the chosen trusted project without requesting a layout. The original window stays open.
 

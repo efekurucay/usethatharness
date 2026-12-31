@@ -80,7 +80,7 @@ export function ask(title, inputs, submit = 'Start') {
   const dialog = $('ask');
   const form = dialog.querySelector('form');
   const values = {};
-  const fields = inputs.map(({ name, title, placeholder = '', options, many }) => {
+  const fields = inputs.map(({ name, title, placeholder = '', options, many, value = '' }) => {
     const field = element(many ? 'fieldset' : 'label');
     field.append(element(many ? 'legend' : 'span', title));
     if (many) {
@@ -108,6 +108,7 @@ export function ask(title, inputs, submit = 'Start') {
     if (options) control.append(...options.map((option) => new Option(option, option)));
     else {
       control.placeholder = placeholder;
+      control.value = value;
       control.required = true;
       control.pattern = '.*\\S.*';
       control.autocomplete = 'off';

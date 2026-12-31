@@ -1,8 +1,10 @@
 import { overview, spaceOf } from './panes.js';
+import { clean } from './term.js';
 const $ = (id) => document.getElementById(id);
 const priority = ['unknown', 'idle', 'working', 'done', 'error', 'blocked'];
-const words = { working: 'Working', blocked: 'Needs you', done: 'Done', error: 'Failed' };
-function element(tag, text, className) {
+const words = { working: 'Working', blocked: 'Needs you', done: 'Finished', error: 'Failed' };
+const agents = { claude: 'Claude', codex: 'Codex' };
+export function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text != null) node.textContent = text;
   if (className) node.className = className;
@@ -27,11 +29,18 @@ export function icon(id) {
 /** The mark of what runs under this name. */
 export const markOf = (run) =>
   run.includes('claude') ? 'claude' : run.includes('codex') ? 'codex' : /^(run|dev|start)/.test(run) ? 'play' : 'prompt';
-function badge(node, state = 'unknown', message = '') {
+export function badge(node, state = 'unknown', message = '', text = words[state]) {
   node.dataset.state = state;
   node.title = message;
-  node.textContent = words[state] ?? '';
+  node.textContent = text ?? '';
   node.hidden = !words[state];
+}
+/** Tells by its form too how a part stands, for who cannot tell the colours apart. */
+export function mark(tone) {
+  const node = element('i', null, 'mark');
+  node.dataset.tone = tone;
+  if (tone === 'done') node.append(icon('check'));
+  return node;
 }
 export const keyOf = (view, id) => JSON.stringify([view, id]);
 
@@ -65,7 +74,8 @@ function sectionsOf(items) {
     if (item.parent) item.parent.children.push(item);
     else sections.get(title).push(item);
     const { row } = item;
-    item.search = normalize([row.title, row.id, row.detail, row.status?.text, title, row.group,
+    item.search = normalize([row.title, row.id, row.detail, row.status?.text, title, row.group, row.needs,
+      ...(row.parts?.items ?? []).flatMap((part) => [part.title, part.text]),
       ...(row.tags ?? []).flatMap((tag) => [tag.title, tag.text])].join('\n'));
   }
   for (const item of items) {
@@ -104,6 +114,7 @@ function rowList(group, heading, list, key) {
   const menus = element('div', null, 'facets');
   const chips = element('div', null, 'chips');
   const clear = element('button', 'Clear');
+  clear.hidden = true;
   const empty = element('p', 'Nothing matches');
   const reset = element('button', 'Clear');
   empty.append(reset);
@@ -310,14 +321,12 @@ function rowList(group, heading, list, key) {
   };
 }
 
-// Multiline drafts require bracketed paste. A shell or a finished session must never receive them.
-export function draftTargets(panes, view, row) {
-  return [...panes].filter(p => !p.done && p.id && p.context?.view === view &&
-    p.context.rowId === row.id && p.context.cwd === row.cwd &&
-    ['codex', 'claude'].includes(markOf(p.context.run ?? '')) && p.term?.modes.bracketedPasteMode);
-}
+/** An agent takes a draft of many lines when it has asked for pastes to be told apart. A shell never gets one. */
+export const takesDrafts = (pane) => !pane.done && !!pane.id && !!pane.term?.modes.bracketedPasteMode;
+/** A second terminal of an action has a number after the name of the first. */
+const base = (name) => name.replace(/^(row-[0-9a-f]{24})-\d+$/, '$1');
 
-export function createRail({ api, openPage, openPane, shell, start, sessionPanes, focus, fail, enterSpace, changed }) {
+export function createRail({ api, openPage, openPane, shell, start, sessionPanes, focus, fail, say, enterSpace, changed }) {
   const sessions = new Map();
   const rows = new Map();
   const loaders = new Map();
@@ -333,6 +342,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
   let beside = '';
   let actionsOf = {};
   let counts = false;
+  let tmux = false;
   function record(item, rev, context) {
     if (!item.name || !priority.includes(item.state)) return;
     const prior = sessions.get(item.name);
@@ -349,10 +359,10 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       seen,
     });
   }
-  const contextOf = (view, row, action) => ({
+  const contextOf = (view, row, action, run = 'shell') => ({
     view,
     rowId: row.id,
-    run: action?.run ?? 'shell',
+    run: action?.run ?? run,
     cwd: row.cwd,
     title: action?.title,
   });
@@ -361,23 +371,47 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     if (pane) return focus(pane);
     return terminals.has(name) || !context ? openPane(name, 'attach', undefined, context) : start(name, context);
   }
-  const begin = (view, row, action) => action.page
-    ? openPage(view, row, action)
-    : visit(action.session, contextOf(view, row, action))?.catch?.(fail);
+  const opening = new Set();
+  /** The name for one more terminal of an action. */
+  function another(first) {
+    const taken = new Set([...terminals, ...opening, ...Object.keys(actionsOf), ...[...sessionPanes()].filter((p) => !p.done).map((p) => p.name)]);
+    if (!terminals.has(first) && !opening.has(first)) return first;
+    let i = 2;
+    while (taken.has(first + '-' + i)) i++;
+    return first + '-' + i;
+  }
+  /** Starts one more, whatever runs already. */
+  async function open(first, context) {
+    const name = another(first);
+    opening.add(name);
+    try {
+      return await start(name, context);
+    } finally {
+      opening.delete(name);
+    }
+  }
+  const begin = (view, row, action) => {
+    if (action.page) return openPage(view, row, action);
+    const context = contextOf(view, row, action);
+    return (actionsOf[action.run]?.many ? open(action.session, context) : visit(action.session, context))?.catch?.(fail);
+  };
   function find(key) {
     for (const [group, { name, items }] of rows)
       for (const { row, card } of items) if (keyOf(name, row.id) === key) return { group, name, row, card };
   }
-  /** What a row offers. One that runs is shown instead of started again. */
-  const offers = (view, row) =>
-    row.actions
+  /** What a row offers. One that runs is shown instead of started again, unless many can. */
+  function offers(view, row) {
+    const busy = new Set(running(view, row).map(({ mark }) => mark));
+    return row.actions
       .filter((action) => !action.menu)
-      .map((action) => ({
-        title: action.title,
-        mark: action.page ? null : markOf(action.run),
-        runs: terminals.has(action.session),
-        go: () => begin(view, row, action),
-      }));
+      .map((action) => {
+        const mark = action.page ? null : markOf(action.run);
+        const many = !!actionsOf[action.run]?.many;
+        return { title: many && agents[mark] && busy.has(mark) ? 'New ' + action.title : action.title, mark, many, runs: !many && terminals.has(action.session), go: () => begin(view, row, action) };
+      })
+      // To go on with the last conversation is not for one that is open.
+      .filter(({ mark, many, runs }) => many || runs || !agents[mark] || !busy.has(mark));
+  }
   /** The state to tell of a row or of the project: the one that matters most. */
   const waits = (s) => s.state === 'blocked' || (!s.seen && ['done', 'error'].includes(s.state));
   const shown = (s) => (['done', 'error'].includes(s.state) && s.seen ? 'idle' : s.state);
@@ -386,41 +420,80 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
   const sessionNames = (row) => row.actions.filter(action => action.run).map(action => action.session);
   const inRow = (view, row) => {
     const names = new Set(sessionNames(row));
-    return [...sessions.values()].filter((s) => names.has(s.name) || (s.view === view && s.rowId === row.id));
+    return [...sessions.values()].filter((s) => names.has(base(s.name)) || (s.view === view && s.rowId === row.id));
+  };
+  let root, names = {};
+  const titles = new Map();
+  /** What a terminal is called: as the person named it, or by what runs, counted among those beside it. */
+  function title(name, context) {
+    if (names[name]) return names[name];
+    const place = context?.view ? keyOf(context.view, context.rowId) : '';
+    const known = titles.get(name);
+    if (known?.place === place) return known.text;
+    const run = context?.run ?? (actionsOf[name] ? name : name.replace(/-\d+$/, ''));
+    const first = /^shell(-\d+)?$/.test(run) ? 'Shell' : agents[markOf(run)] ?? context?.title ?? actionsOf[run]?.description ?? name;
+    // The name of one that is gone is free again.
+    const open = new Set([...terminals, ...[...sessionPanes()].map((p) => p.name)]);
+    for (const one of titles.keys()) if (!open.has(one)) titles.delete(one);
+    const taken = new Set([...titles.values()].filter((one) => one.place === place).map(({ text }) => text));
+    let text = first;
+    for (let i = 2; taken.has(text); i++) text = first + ' ' + i;
+    titles.set(name, { place, text });
+    return text;
+  }
+  function rename(name, text) {
+    if (text) names[name] = text;
+    else delete names[name];
+    localStorage.setItem('names:' + root, JSON.stringify(names));
+    schedule();
+  }
+  const live = (name, context) => {
+    const s = sessions.get(name);
+    const state = s && shown(s);
+    return { name, context, mark: markOf(context?.run ?? name), title: title(name, context), state, message: s?.message,
+      go: () => visit(name, context)?.catch?.(fail) };
   };
   /** What runs in a row: its actions, and the shells opened beside them. */
-  const running = (view, row) => {
-    const names = new Set(sessionNames(row));
-    const shells = [...sessions.values()].filter((s) => !names.has(s.name) && s.view === view && s.rowId === row.id);
-    return [...names, ...shells.map(({ name }) => name)]
-      .filter((name) => terminals.has(name))
-      .map((name) => ({ name, action: row.actions.find((action) => action.session === name) }));
-  };
+  function running(view, row) {
+    const own = new Set(sessionNames(row));
+    return [...terminals]
+      .filter((name) => {
+        const s = sessions.get(name);
+        return own.has(base(name)) || (s?.view === view && s.rowId === row.id);
+      })
+      .map((name) => {
+        const action = row.actions.find((one) => one.session === base(name));
+        return live(name, contextOf(view, row, action, sessions.get(name)?.run));
+      });
+  }
   /** The terminals that a row stands for. */
   function ofRows() {
-    const names = new Set();
+    const own = new Set();
     for (const { items } of rows.values())
-      for (const { row } of items) for (const session of sessionNames(row)) names.add(session);
+      for (const { row } of items) for (const session of sessionNames(row)) own.add(session);
+    const placed = new Set([...own, ...[...terminals].filter((name) => own.has(base(name)))]);
     // One whose row is gone is found in the project.
-    for (const s of sessions.values()) if (s.rowId && find(keyOf(s.view, s.rowId))) names.add(s.name);
-    return names;
+    for (const s of sessions.values()) if (s.rowId && find(keyOf(s.view, s.rowId))) placed.add(s.name);
+    return placed;
   }
   const ofProject = () => {
     const placed = ofRows();
-    return [...terminals].filter((name) => !placed.has(name));
+    // One of a row that has not been read yet is not of the project.
+    const waits = (s) => s?.rowId && ![...rows.values()].some(({ name }) => name === s.view);
+    return [...terminals].filter((name) => !placed.has(name) && !waits(sessions.get(name)));
   };
   /** Shows a row, or the project: its page, or the terminal that waits, or the one used last. */
   let entered = 0;
   async function enter(key) {
     // Another place chosen while terminals open is the one that counts.
     const mine = ++entered;
-    if (key === 'appearance' || key === 'notifications') return enterSpace(key);
+    if (key === 'appearance') return enterSpace(key);
     const at = key ? find(key) : undefined;
     if (at?.row.page) return openPage(at.name, at.row);
     const open = new Set([...sessionPanes()].filter((p) => !p.done).map((p) => p.name));
     if (at) {
-      for (const { name, action } of running(at.name, at.row))
-        if (mine === entered && !open.has(name)) await openPane(name, 'attach', undefined, contextOf(at.name, at.row, action));
+      for (const { name, context } of running(at.name, at.row))
+        if (mine === entered && !open.has(name)) await openPane(name, 'attach', undefined, context);
     } else if (!key) for (const name of ofProject()) if (mine === entered && !open.has(name)) await openPane(name, 'attach');
     if (mine !== entered) return;
     const waiting = at && inRow(at.name, at.row).find(waits);
@@ -431,7 +504,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
   /** What is in front, for a project that keeps account of it. */
   function tellPlace() {
     if (!counts || !api.at) return;
-    if (here === 'appearance' || here === 'notifications') {
+    if (here === 'appearance') {
       if (told !== here) api.at(null);
       told = here;
       return;
@@ -461,6 +534,8 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       const s = strongest(list);
       if (s && words[shown(s)]) button.dataset.state = shown(s);
       else delete button.dataset.state;
+      const front = [...sessionPanes()].find((p) => p.tab.button === button && p.tab.last === p);
+      if (front) front.tab.label.textContent = front.title = title(front.name, front.context);
       button.title = [button.textContent, s && words[shown(s)], s?.message].filter(Boolean).join(' · ');
     }
     const notices = [];
@@ -469,14 +544,14 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       if (!rows.has(group)) continue;
       const { name, items, title } = rows.get(group);
       let count = 0;
-      for (const { row, card, tag, marks, bell } of items) {
+      for (const { row, card, tag, marks } of items) {
         const current = keyOf(name, row.id) === here;
         if (current) card.setAttribute('aria-current', 'true');
         else card.removeAttribute('aria-current');
         const related = inRow(name, row);
         const s = strongest(related);
-        const state = s && words[shown(s)] ? shown(s) : row.state;
-        badge(tag, state, s?.message);
+        if (s && words[shown(s)]) badge(tag, shown(s), s.message);
+        else badge(tag, row.state, '', row.state === 'error' ? 'Problem' : undefined);
         const start = notices.length;
         const key = keyOf(name, row.id);
         if (row.needs || row.state === 'blocked') notices.push({ key, name, title, row });
@@ -485,20 +560,20 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
           placed.add(session.name);
           notices.push({ key, name, title, row, session });
         }
-        const pending = notices.length - start;
-        count += pending;
-        bell.hidden = !pending;
-        if (pending) {
-          bell.lastElementChild.textContent = pending;
-          bell.title = pending + ' waiting for ' + row.id;
-          bell.setAttribute('aria-label', bell.title);
-        }
-        const live = running(name, row).map(({ action }) => markOf(action?.run ?? 'shell'));
+        count += notices.length - start;
+        const live = running(name, row).map(({ mark }) => mark);
         card.toggleAttribute('data-open', live.length > 0);
         const now = live.join();
         if (marks.dataset.now !== now) {
           marks.dataset.now = now;
-          marks.replaceChildren(...new Set(live).values().map(icon));
+          marks.replaceChildren(...new Set(live).values().map((mark) => {
+            const node = icon(mark);
+            const count = live.filter((one) => one === mark).length;
+            if (count < 2) return node;
+            const both = element('b', count);
+            both.prepend(node);
+            return both;
+          }));
         }
       }
       if (group.hasAttribute('data-icon')) {
@@ -544,23 +619,80 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       : row.page ? [] : [{ label: 'Copy ' + row.id, go: () => api.copy(row.id) }];
   const choose = async (entries, point) =>
     entries[await api.menu(entries.map(({ label, under }) => (under ? [under, label] : label ?? null)), point)]?.go();
-  const drafts = (view, row, item) => [
-    { label: 'Copy ' + item.title, go: () => api.copy(item.text) },
-    ...draftTargets(sessionPanes(), view, row).map(pane => ({
-      label: 'Paste ' + item.title + ' into ' + (pane.context.title ?? pane.name),
-      go: () => {
-        if (!draftTargets(sessionPanes(), view, row).includes(pane)) return fail(Error('Session unavailable'));
-        // eslint-disable-next-line no-control-regex
-        const text = item.text.replace(/[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '');
-        api.copy(text);
-        focus(pane);
-        pane.term.paste(text);
-      },
-    })),
-  ];
-  const shared = row => row.copy?.filter(item => row.facts?.some(fact => fact.title === item.title)) ?? [];
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  /** Puts a text before an agent, not sent: the person can add to it first. */
+  async function deliver(pane, text, fresh) {
+    api.copy(text);
+    // tmux takes pastes for a program that may not, and each line would then be sent.
+    if (tmux) {
+      focus(pane);
+      return say('The text is copied. Paste it when the agent is ready.');
+    }
+    // What is typed now would be an answer to what it asks.
+    if (sessions.get(pane.name)?.state === 'blocked') {
+      focus(pane);
+      return say('The text is copied. Answer the agent first, then paste it.');
+    }
+    // One just started takes a while, and says so by drawing.
+    const until = Date.now() + 60000;
+    while (!pane.done && Date.now() < until && !(takesDrafts(pane) && (!fresh || Date.now() - pane.heard > 1200))) await pause(150);
+    if (!takesDrafts(pane)) throw Error('The text is copied. Paste it when the agent is ready.');
+    focus(pane);
+    pane.term.paste(text);
+    say('Added to ' + title(pane.name, pane.context) + '. Press Enter there to send it.');
+  }
+  const draft = ({ intro }, items) => clean([intro, ...items.map(({ send, text }) =>
+    [send, text.split(/\r\n?|\n/).map((line) => '> ' + line).join('\n')].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n'));
+  /** The agents a text can go to: those that run, then one more of each. */
+  function receivers(view, row) {
+    return [
+      ...running(view, row).filter(({ mark }) => agents[mark]).map(({ name, title, context }) => ({
+        title,
+        async give(text) {
+          const pane = [...sessionPanes()].find((p) => p.name === name && !p.done) ?? await openPane(name, 'attach', undefined, context);
+          await deliver(pane, text);
+        },
+      })),
+      ...row.actions.filter((action) => agents[markOf(action.run ?? '')] && actionsOf[action.run]?.many && !action.menu).map((action) => ({
+        title: 'New ' + agents[markOf(action.run)],
+        fresh: true,
+        async give(text) {
+          const pane = await open(action.session, contextOf(view, row, action));
+          if (pane) await deliver(pane, text, true);
+        },
+      })),
+    ];
+  }
+  /** The buttons that hand notes to an agent: to the one that runs, or to one of several. */
+  function sender(view, row, chosen) {
+    const node = element('div', null, 'send');
+    const list = receivers(view, row);
+    const [only, second] = list.filter(({ fresh }) => !fresh);
+    const items = chosen();
+    const give = (one) => one?.give(draft(row.notes, chosen())).catch(fail);
+    const pick = async () => {
+      const { left, bottom } = node.getBoundingClientRect();
+      const entries = list.flatMap((one, i) => (one.fresh && i && !list[i - 1].fresh ? [null, one] : [one]));
+      give(entries[await api.menu(entries.map((one) => one?.title ?? null), { x: left, y: bottom + 4 })]);
+    };
+    const go = element('button', null, 'primary');
+    go.append(icon('send'), 'Send ' + (items.length > 1 ? items.length + ' ' : '') + 'to ' + (only && !second ? only.title : 'agent…'));
+    go.title = 'Adds the text to the prompt. You send it.';
+    go.onclick = () => (only && !second ? give(only) : pick().catch(fail));
+    node.append(go);
+    if (only && !second) {
+      const other = element('button', null, 'primary');
+      other.append(icon('chevron'));
+      other.title = 'Choose another agent';
+      other.setAttribute('aria-label', other.title);
+      other.onclick = () => pick().catch(fail);
+      node.append(other);
+    }
+    for (const button of node.children) button.disabled = !items.length || !list.length;
+    return node;
+  }
   /** A page of the project itself, which has no use for the lists beside it. */
-  const wide = (key) => key === 'appearance' || key === 'notifications' || [...rows].some(([group, { name, items }]) =>
+  const wide = (key) => key === 'appearance' || [...rows].some(([group, { name, items }]) =>
     group.hasAttribute('data-icon') && items.some(({ row }) => keyOf(name, row.id) === key));
   async function menuOf(view, row, point) {
     const entries = [
@@ -663,17 +795,24 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
           show.title = [row.title, row.needs, row.detail].filter(Boolean).join('\n');
           const tag = element('small');
           const marks = element('i');
-          const about = row.needs ?? row.detail;
-          const detail = element('span', about, row.needs ? 'needs' : '');
-          if (row.needs && shared(row).length) {
-            detail.title = 'Copy or paste into a session';
-            detail.onclick = event => {
-              event.stopPropagation();
-              choose(shared(row).flatMap(item => drafts(name, row, item))).catch(fail);
-            };
-          }
+          const detail = element('span', row.detail);
           labelStatus(detail, row.status);
-          show.append(element('strong', row.title), tag, detail, marks);
+          const now = element('div', null, 'now');
+          now.append(marks, tag);
+          show.append(element('strong', row.title), detail, now);
+          const moved = row.parts?.items.filter(({ step, tone, note }) => step || tone !== 'quiet' || note) ?? [];
+          if (moved.length) {
+            const parts = element('span', null, 'parts');
+            for (const part of moved) {
+              const one = element('span', part.title);
+              one.title = [part.title + ': ' + part.text, part.note].filter(Boolean).join(', ');
+              one.prepend(mark(part.tone));
+              if (part.note) one.append(element('b', '•'));
+              parts.append(one);
+            }
+            show.append(parts);
+          }
+          if (row.needs) show.append(element('span', row.needs, 'needs'));
           show.onclick = () => enter(keyOf(name, row.id)).catch(fail);
           card.oncontextmenu = (event) => {
             event.preventDefault();
@@ -683,12 +822,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
             menuOf(name, row, keyboard ? { x: left + 16, y: bottom } : undefined).catch(fail);
           };
           card.append(show);
-          const bell = element('button', null, 'row-bell');
-          bell.hidden = true;
-          bell.append(icon('bell'), element('span'));
-          bell.onclick = () => notifications(keyOf(name, row.id));
-          card.append(bell);
-          items.push({ row, tag, card, marks, bell });
+          items.push({ row, tag, card, marks });
         }
         needed = items.some(({ row }) => row.needs);
         error.hidden = true;
@@ -736,50 +870,47 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     });
     if (interval || needed) return load();
   }
-  let scope, rendered;
+  let rendered;
   const alerts = $('notifications');
+  const inbox = $('inbox');
   alerts.hidden = false;
-  alerts.onclick = () => notifications();
-  function notifications(key) {
-    scope = key;
-    enter('notifications').catch(fail);
-  }
+  alerts.onclick = () => {
+    inbox.hidden = !inbox.hidden;
+    alerts.ariaExpanded = String(!inbox.hidden);
+    rendered = undefined;
+    schedule();
+    window.dispatchEvent(new Event('resize'));
+  };
   function drawInbox(notices) {
     alerts.lastElementChild.hidden = !notices.length;
     alerts.lastElementChild.textContent = notices.length;
-    alerts.title = 'Notifications (' + notices.length + ')';
-    alerts.ariaCurrent = here === 'notifications' ? 'true' : null;
-    if (here !== 'notifications') return;
-    const inbox = $('inbox');
-    const visible = scope ? notices.filter(n => n.key === scope) : notices;
-    const signature = JSON.stringify([scope, visible.map(({ key, title, row, session }) =>
-      [key, title, row, session?.name, session?.message])]);
+    alerts.title = notices.length ? 'Notifications (' + notices.length + ')' : 'Notifications';
+    if (inbox.hidden) return;
+    const signature = JSON.stringify(notices.map(({ key, title, name, row, session }) =>
+      [key, title, row, session?.name, session?.message, row && running(name, row).map((one) => one.title)]));
     if (signature === rendered) return;
     rendered = signature;
+    const heading = element('header', 'Needs you');
+    const close = element('button');
+    close.append(icon('cross'));
+    close.title = 'Close notifications';
+    close.setAttribute('aria-label', close.title);
+    close.onclick = alerts.onclick;
+    heading.append(close);
     const body = element('div');
-    const heading = element('div', null, 'inbox-heading');
-    heading.append(element('h1', 'Notifications'));
-    if (scope) {
-      const all = element('button', 'Show all', 'link');
-      all.onclick = () => notifications();
-      heading.append(all);
-    }
-    body.append(heading, element('p', (scope ? JSON.parse(scope)[1] + ' / ' : '') + visible.length + ' waiting'));
-    if (!visible.length) {
+    if (!notices.length) {
       const empty = element('div', null, 'inbox-empty');
-      empty.append(icon('bell'), element('strong', 'Nothing needs your attention'));
+      empty.append(icon('check'), element('strong', 'Nothing waits for you'));
       body.append(empty);
     }
-    for (const { title, key, row, name, session } of visible) {
+    for (const { title: list, key, row, name, session } of notices) {
       const item = element('article');
-      const info = element('div');
-      const label = row && !row.page ? [title, row.id].join(' / ') : title;
-      const action = row?.actions.find(a => a.session === session?.name && a.run);
-      const reason = session ? session.message || 'Needs you' : row.needs || row.detail || 'Needs you';
-      const subject = session ? action?.title || session.name : row.title;
-      info.append(element('span', label), element('strong', subject === label ? reason : subject));
-      if (subject !== label) info.append(element('p', reason));
+      const subject = row?.title ?? title(session.name);
+      const about = element('span', row && !row.page ? row.id : list);
+      const reason = session ? (row ? title(session.name, contextOf(name, row, undefined, session.run)) + ': ' : '') + (session.message || 'Needs you') : row.needs || 'Needs you';
+      item.append(about, element('strong', subject), element('p', reason));
       const buttons = element('div');
+      if (!session && row.notes?.items.length) buttons.append(sender(name, row, () => row.notes.items));
       const open = element('button', session ? 'Go to session' : 'Open');
       open.onclick = () => {
         if (!session) {
@@ -788,22 +919,14 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
           ++entered;
           return overview(key);
         }
-        const pane = [...sessionPanes()].find(p => p.name === session.name && !p.done);
-        if (pane) return focus(pane);
-        if (terminals.has(session.name))
-          return openPane(session.name, 'attach', undefined, row ? contextOf(name, row, action) : undefined).catch(fail);
-        enter(key).catch(fail);
+        if (!terminals.has(session.name)) return enter(key).catch(fail);
+        visit(session.name, row ? contextOf(name, row, undefined, session.run) : undefined)?.catch?.(fail);
       };
-      if (!session && shared(row).length) {
-        const copy = element('button', 'Copy / Paste...', 'link');
-        copy.onclick = () => choose(shared(row).flatMap(one => drafts(name, row, one))).catch(fail);
-        buttons.append(copy);
-      }
       buttons.append(open);
-      item.append(info, buttons);
+      item.append(buttons);
       body.append(item);
     }
-    inbox.replaceChildren(body);
+    inbox.replaceChildren(heading, body);
   }
   $('home').onclick = () => enter('').catch(fail);
   $('lists').onclick = () => {
@@ -858,7 +981,7 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
             label: action.title + ' · ' + row.title,
             title: row.id,
             here: keyOf(name, row.id) === here,
-            kind: action.page ? 'Open' : terminals.has(action.session) ? 'Go to' : 'Start',
+            kind: action.page ? 'Open' : terminals.has(action.session) && !actionsOf[action.run]?.many ? 'Go to' : 'Start',
             go: () => begin(name, row, action),
           })),
         ]),
@@ -866,7 +989,10 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
       all.push({ place: true, last: true, label: 'Terminals', kind: 'Open', go: () => enter('').catch(fail) });
       return all.sort((a, b) => !!a.last - !!b.last);
     },
-    share: (view, row, item, point) => choose(drafts(view, row, item), point),
+    sender,
+    title,
+    rename,
+    open: (name) => open(name, { run: name }),
     placed: ofRows,
     wide,
     copy: (row, point) => choose(copies(row).map(({ label, go }) => ({ label, go })), point),
@@ -875,6 +1001,11 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     about() {
       const at = find(here);
       return at && { row: at.row, offers: offers(at.name, at.row), context: contextOf(at.name, at.row) };
+    },
+    /** What runs in the row in front, or in the project. */
+    live() {
+      const at = here && find(here);
+      return at ? running(at.name, at.row) : here ? [] : ofProject().map((name) => live(name));
     },
     /** Told what is in front: a pane, or the overview of a row or of the project. */
     at(key, pane) {
@@ -898,10 +1029,18 @@ export function createRail({ api, openPage, openPane, shell, start, sessionPanes
     },
     update(data, rev) {
       terminals = new Set(data.terminals);
+      if (root !== data.root) {
+        root = data.root;
+        names = JSON.parse(localStorage.getItem('names:' + root) ?? '{}');
+      }
       actionsOf = data.actions;
       counts = !!data.app?.activity;
+      tmux = !data.hosted && !data.direct;
       const known = new Set([...terminals, ...(data.sessions || []).map((s) => s.name)]);
       for (const [name, s] of sessions) if (!known.has(name) && s.rev <= rev) sessions.delete(name);
+      for (const name of titles.keys()) if (!known.has(name) && !opening.has(name)) titles.delete(name);
+      const onScreen = new Set([...sessionPanes()].map((p) => p.name));
+      for (const name of Object.keys(names)) if (!known.has(name) && !onScreen.has(name)) rename(name);
       for (const item of data.sessions || []) record(item, rev);
       const next = JSON.stringify([data.views || {}, data.viewOrder]);
       if (next !== config) {
